@@ -15767,7 +15767,7 @@ function CajaPanel({ organizer, complejos = [], tournaments = [] }) {
 
 /* ---------- Caja de la plataforma (ver 20261020_caja_plataforma.sql): solo el creador ---------- */
 
-const TIPOS_CLIENTE = [["publicidad", "Publicidad"], ["organizador", "Organizador"], ["profe", "Profe"], ["complejo", "Complejo"], ["otro", "Otro"]];
+const TIPOS_CLIENTE = [["publicidad", "Publicidad"], ["organizador", "Cuenta"], ["profe", "Profe"], ["complejo", "Complejo"], ["otro", "Otro"]];
 const tipoClienteLabel = (t) => TIPOS_CLIENTE.find(([k]) => k === t)?.[1] || t;
 
 /* ---------- Planes (ver 20261033_planes.sql y src/planes.js): solo el creador ---------- */
@@ -15912,8 +15912,8 @@ function seccionesDelPlan(p) {
   const si = [];
   const no = [];
   (p.modulo_torneos ? si : no).push("Torneos");
-  (p.modulo_reservas ? si : no).push("Reservas");
-  (p.modulo_cantina ? si : no).push("Cantina");
+  if (p.modulo_reservas) si.push("Agenda y reservas"); else no.push("Reservas");
+  if (p.modulo_cantina) si.push("Mostrador", "Productos y stock"); else no.push("Cantina");
   if (p.modulo_reservas || p.modulo_cantina) si.push("Clientes", "Caja del día", "Caja");
   if (p.reportes && (p.modulo_reservas || p.modulo_cantina)) si.push("Reportes");
   return { si, no };
