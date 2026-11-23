@@ -18,6 +18,7 @@ import { mergeTournament, isStaleRemote, matchChanges, applyMatchChanges } from 
 import { courtVenueIndex, courtIsOpen, closedCourtSlots, courtsOfDay, matchesAtClosedCourts } from "./venueDays.js";
 import { duplicarTorneo, nombreSiguiente } from "./duplicar.js";
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
+import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope } from "./cuentas.js";
 import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from "./planes.js";
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
@@ -16823,6 +16824,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
   const [abierto, setAbierto] = useState(null); // clave del cliente
   const [nueva, setNueva] = useState(null); // { nombre, telefono } de la cuenta que se está creando
   const [busy, setBusy] = useState(false);
+  const [editTope, setEditTope] = useState(null); // texto del tope general que se está escribiendo
   const nombreComplejo = (id) => venues.find((v) => v.id === id)?.name || "el complejo";
   const conCuentas = verCuentas && (!cantinaIds || cantinaIds.includes(complejoId));
 
@@ -16833,11 +16835,21 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
       traerTodo(`reservas?complejo_id=eq.${c}&tipo=eq.turno&fecha=gte.${sumarDias(hoy, -180)}&select=id,nombre,telefono,fecha,inicio,fin,estado,no_vino,precio,medio_pago,medio_pago2,monto_pago2,cancha_id,serie_id&order=fecha.desc`, accessToken).catch(() => []), // sin permiso de agenda, solo las cuentas
       conCuentas ? supabaseRpc("cuentas_con_saldo", { p_complejo: complejoId }, accessToken).catch(() => []) : Promise.resolve([]),
       supabaseTable(`canchas?complejo_id=eq.${c}&select=id,nombre`),
-    ]).then(([reservas, cuentas, canchas]) => { if (vivo) { setDatos({ reservas, cuentas: cuentas || [], canchas }); setError(""); } })
+      conCuentas ? supabaseTable(`complejos?id=eq.${c}&select=tope_fiado`).catch(() => []) : Promise.resolve([]),
+    ]).then(([reservas, cuentas, canchas, [cx]]) => { if (vivo) { setDatos({ reservas, cuentas: cuentas || [], canchas, topeGeneral: cx?.tope_fiado != null ? Number(cx.tope_fiado) : null }); setError(""); } })
       .catch(() => { if (vivo) setError("No se pudieron cargar los clientes. Revisá la conexión."); });
     return () => { vivo = false; };
   }, [complejoId, accessToken, conCuentas, hoy, recarga]);
   const recargar = () => setRecarga((n) => n + 1);
+  const guardarTopeGeneral = async () => {
+    const texto = (editTope || "").trim();
+    const valor = texto === "" ? null : leerPrecio(texto);
+    if (texto !== "" && !(valor > 0)) { setError("Escribí el tope en pesos, o dejalo vacío para no tener tope."); return; }
+    setBusy(true); setError("");
+    try { await supabaseRpc("poner_tope_fiado", { p_complejo: complejoId, p_tope: valor }, accessToken); setEditTope(null); recargar(); }
+    catch (e) { setError(reservaErrorText(e)); }
+    finally { setBusy(false); }
+  };
 
   // Cuenta nueva: para alguien que todavía no está en la lista, o desde la ficha de un cliente sin
   // cuenta. Devuelve la clave con que queda en la lista (para abrir su ficha), o null si no se pudo.
@@ -16868,6 +16880,8 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
   const cliente = clientes.find((c) => c.clave === abierto);
 
   const cuentaDe = (c) => (c?.cuentaId ? datos.cuentas.find((x) => x.id === c.cuentaId) || null : null);
+  // ¿Pasó su tope de fiado? (el propio de la cuenta o el general)
+  const pasoTope = (c) => { const t = topeDe(cuentaDe(c)?.tope, datos?.topeGeneral); return t != null && c.deuda > t; };
   const totalDeuda = clientes.reduce((s, c) => s + c.deuda, 0);
 
   if (cliente) {
@@ -16875,7 +16889,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
       <FichaCliente
         cliente={cliente} canchas={datos.canchas} venueName={nombreComplejo(complejoId)} hoy={hoy} onBack={() => setAbierto(null)}
         conCuentas={conCuentas} cuenta={cuentaDe(cliente)} complejoId={complejoId} accessToken={accessToken} esDueno={esDueno}
-        busy={busy} error={error} onCuentaCambio={recargar} onAbrirCuenta={() => crearCuenta({ nombre: cliente.nombre, telefono: cliente.telefono || "" })}
+        busy={busy} error={error} onCuentaCambio={recargar} topeGeneral={datos.topeGeneral} onAbrirCuenta={() => crearCuenta({ nombre: cliente.nombre, telefono: cliente.telefono || "" })}
       />
     );
   }
@@ -16897,6 +16911,20 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
             {/* Sin acceso a las cuentas no hay deudas para mostrar */}
             {conCuentas && <TarjetaResumen titulo="Deben" tono="rojo" valor={String(deben)} detalle={`${formatoPrecio(totalDeuda) || "$0"} de cantina e inscripciones`} onClick={() => setFiltro("deben")} />}
           </div>
+          {conCuentas && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-teal-400">
+              <span>Tope de fiado general: <span className="text-slate-200">{datos.topeGeneral != null ? formatoPrecio(datos.topeGeneral) : "sin tope"}</span></span>
+              {esDueno && editTope === null && <button type="button" onClick={() => setEditTope(datos.topeGeneral != null ? String(Math.round(datos.topeGeneral)) : "")} className="text-lime-400 underline">Cambiar</button>}
+              {editTope !== null && (
+                <>
+                  <input value={editTope} onChange={(e) => setEditTope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardarTopeGeneral(); }} inputMode="numeric" placeholder="Ej: 30000 (vacío = sin tope)" aria-label="Tope de fiado general" className="w-52 px-3 py-1.5 rounded-lg border text-base" style={adminInput} autoFocus />
+                  <button type="button" disabled={busy} onClick={guardarTopeGeneral} className="px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Guardar</button>
+                  <button type="button" onClick={() => setEditTope(null)} className="text-teal-400">Cancelar</button>
+                  <span className="basis-full text-teal-500">Vale para todas las cuentas; a cada cliente le podés poner otro desde su ficha. Al pasarlo, el Mostrador avisa pero deja cargar.</span>
+                </>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 items-center">
             {FILTROS_CLIENTES.filter(([k]) => k !== "deben" || conCuentas).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setFiltro(k)} className={`px-3 py-1.5 rounded-full border ${filtro === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
@@ -16938,7 +16966,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
                         <td className="px-3 py-2.5 text-right tabular-nums">{c.turnos}{c.proximos > 0 && <span className="text-xs text-lime-400"> +{c.proximos}</span>}</td>
                         <td className={`px-3 py-2.5 ${noVienenHace(c) ? "text-amber-300" : "text-teal-300"}`}>{ultima(c)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatoPrecio(c.gastado) || "$0"}</td>
-                        {conCuentas && <td className="px-3 py-2.5 text-right tabular-nums">{c.deuda > 0 ? <span className="text-red-300 font-semibold">{formatoPrecio(c.deuda)}</span> : <span className="text-teal-600">—</span>}</td>}
+                        {conCuentas && <td className="px-3 py-2.5 text-right tabular-nums">{c.deuda > 0 ? <span className="text-red-300 font-semibold">{formatoPrecio(c.deuda)}{pasoTope(c) && <span className="block text-[11px] font-normal text-amber-300">pasó el tope</span>}</span> : <span className="text-teal-600">—</span>}</td>}
                       </tr>
                     ))}
                   </tbody>
@@ -16952,7 +16980,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
                         <span className="block text-slate-100 truncate">{c.nombre}</span>
                         <span className={`block text-xs ${noVienenHace(c) ? "text-amber-300" : "text-teal-500"}`}>{c.turnos} turno{c.turnos === 1 ? "" : "s"} · {ultima(c)}{c.proximos > 0 ? ` · ${c.proximos} próximo${c.proximos === 1 ? "" : "s"}` : ""}</span>
                       </span>
-                      {c.deuda > 0 && <span className="text-xs font-semibold text-red-300 shrink-0">Debe {formatoPrecio(c.deuda)}</span>}
+                      {c.deuda > 0 && <span className="text-xs font-semibold text-red-300 shrink-0 text-right">Debe {formatoPrecio(c.deuda)}{pasoTope(c) && <span className="block font-normal text-amber-300">pasó el tope</span>}</span>}
                     </button>
                   </li>
                 ))}
@@ -16967,7 +16995,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
 }
 
 /* Ficha de un cliente: sus números, su cuenta de la cantina (con conCuentas) y sus turnos */
-function FichaCliente({ cliente: c, canchas, venueName, hoy, onBack, conCuentas = false, cuenta = null, complejoId, accessToken, esDueno, busy, error, onCuentaCambio, onAbrirCuenta }) {
+function FichaCliente({ cliente: c, canchas, venueName, hoy, onBack, conCuentas = false, cuenta = null, complejoId, accessToken, esDueno, busy, error, onCuentaCambio, onAbrirCuenta, topeGeneral = null }) {
   const nombreCancha = (id) => canchas.find((x) => x.id === id)?.nombre || "Cancha";
   const ahora = Date.now();
   const pasados = c.historial.filter((r) => yaEmpezo(r, hoy, ahora)).slice(0, 12);
@@ -17002,7 +17030,7 @@ function FichaCliente({ cliente: c, canchas, venueName, hoy, onBack, conCuentas 
       {conCuentas && (
         <section className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
           {cuenta ? (
-            <CuentaDetalle key={cuenta.id} cuenta={cuenta} complejoId={complejoId} complejoNombre={venueName} accessToken={accessToken} esDueno={esDueno} onChanged={onCuentaCambio} />
+            <CuentaDetalle key={cuenta.id} cuenta={cuenta} complejoId={complejoId} complejoNombre={venueName} accessToken={accessToken} esDueno={esDueno} onChanged={onCuentaCambio} topeGeneral={topeGeneral} />
           ) : (
             <div className="space-y-2">
               <h3 className="text-sm uppercase tracking-wide text-teal-400">Cuenta de la cantina</h3>
@@ -18342,7 +18370,7 @@ function ElegirDestino({ tipo, complejoId, accessToken, destino, onElegir, torne
       <div className="space-y-2">
         <p className="text-slate-200">Ya hay {iguales.length === 1 ? "una cuenta" : `${iguales.length} cuentas`} a nombre de <span className="font-semibold">{o.nombre}</span>. ¿Es la misma persona que juega {o.juega}?</p>
         {iguales.map((c) => (
-          <button key={c.id} type="button" onClick={() => { setMismaPersona(null); onElegir({ ...o, cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0) }); }}
+          <button key={c.id} type="button" onClick={() => { setMismaPersona(null); onElegir({ ...o, cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0), tope: c.tope }); }}
             className="w-full text-left px-3 py-2 rounded-lg border hover:bg-white/5" style={{ borderColor: "#1f3a44" }}>
             <span className="block text-slate-100">Sí, es {c.nombre}</span>
             <span className="block text-xs text-slate-400">{c.telefono ? `WhatsApp …${c.telefono.slice(-4)} · ` : ""}la cuenta queda vinculada a su inscripción</span>
@@ -18366,7 +18394,7 @@ function ElegirDestino({ tipo, complejoId, accessToken, destino, onElegir, torne
   };
   for (const c of cuentas || []) {
     const juega = [...new Set(links.filter((l) => l.cuenta_id === c.id).map((l) => juegaDe(l.torneo_id, l.categoria_id)).filter(Boolean))].join(", ");
-    opciones.push({ cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0), juega: juega || null });
+    opciones.push({ cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0), tope: c.tope, juega: juega || null });
     vistos.add(c.telefono ? `t${c.telefono}` : `n${claveNombre(c.nombre)}`);
     vistos.add(`n${claveNombre(c.nombre)}`);
   }
@@ -18456,6 +18484,11 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const [sinDestino, setSinDestino] = useState(false); // tocó "Cargar a la cuenta" sin elegir
   const [rubrosTabla, setRubrosTabla] = useState([]); // categorías del complejo, con orden e ícono
   const [eligiendoTalle, setEligiendoTalle] = useState(null); // producto con talles que se tocó
+  const [topeGeneral, setTopeGeneral] = useState(null); // tope de fiado del complejo (null = sin tope)
+  useEffect(() => {
+    setTopeGeneral(null);
+    supabaseTable(`complejos?id=eq.${encodeURIComponent(complejoId)}&select=tope_fiado`).then(([c]) => setTopeGeneral(c?.tope_fiado != null ? Number(c.tope_fiado) : null)).catch(() => {});
+  }, [complejoId]);
   const nombreComplejo = (id) => venues.find((v) => v.id === id)?.name || "Complejo";
   // Torneos cuyos jugadores se ofrecen en Cargar a: Cliente: los que no terminaron y son del dueño de
   // este complejo (solo a esos se les puede vincular una cuenta, ver torneo_del_complejo)
@@ -18506,6 +18539,8 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     ...sueltos.map((s, i) => ({ key: `s${i}`, suelto: i, descripcion: s.descripcion, precio: Number(s.precio), cantidad: s.cantidad })),
   ];
   const subtotal = subtotalDe(renglones);
+  // Cargar a: Cliente: cómo queda su cuenta con esta venta (el tope solo avisa, ver 20261056)
+  const chequeoTope = chequearTope({ debe: destino?.tipo === "cliente" ? destino.debe : 0, venta: subtotal, tope: destino?.tipo === "cliente" ? topeDe(destino.tope, topeGeneral) : null });
   const cantidadTotal = renglones.reduce((s, r) => s + r.cantidad, 0);
   // Vuelto: solo si se paga todo en efectivo (un solo renglón)
   const todoEfectivo = filasPago.length === 1 && filasPago[0].medio === "efectivo";
@@ -18676,6 +18711,19 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       ) : (
         <button type="button" onClick={() => setSuelto({ descripcion: "", precio: "" })} className="text-sm text-cyan-300 hover:text-cyan-200">+ Algo que no está en la lista</button>
       )}
+      {cargarA === "cliente" && destino?.tipo === "cliente" && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-3 gap-2 rounded-xl border border-teal-900 p-3 text-sm">
+            <div><p className="text-xs text-slate-500">Ya debe</p><p className="tabular-nums" style={{ color: destino.debe > 0 ? "#f87171" : "#cbd5e1" }}>{formatoPrecio(destino.debe) || "$0"}</p></div>
+            <div><p className="text-xs text-slate-500">Esta venta</p><p className="tabular-nums text-slate-100">{formatoPrecio(subtotal) || "$0"}</p></div>
+            <div><p className="text-xs text-slate-500">Quedaría</p><p className="tabular-nums" style={{ color: chequeoTope.pasa > 0 ? "#fbbf24" : "#e2e8f0" }}>{formatoPrecio(chequeoTope.quedaria) || "$0"}</p></div>
+            <p className="col-span-3 text-xs text-slate-500">{chequeoTope.tope == null ? "Sin tope de fiado" : `Tope ${formatoPrecio(chequeoTope.tope) || "$0"}${destino.tope != null ? " (propio)" : ""}`}</p>
+          </div>
+          {chequeoTope.pasa > 0 && renglones.length > 0 && (
+            <p role="alert" className="rounded-xl border px-3 py-2 text-sm text-amber-300" style={{ borderColor: "#fbbf2466", backgroundColor: "#fbbf2414" }}>Con esta venta pasa su tope de {formatoPrecio(chequeoTope.tope) || "$0"} por {formatoPrecio(chequeoTope.pasa)}. Podés cargarla igual.</p>
+          )}
+        </div>
+      )}
       <div className="flex items-baseline justify-between border-t border-teal-800 pt-3">
         <span className="text-slate-300">Total</span>
         <span className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</span>
@@ -18693,7 +18741,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </>
       ) : (
         <button type="button" disabled={busy} onClick={() => cobrar()} className="w-full py-3.5 rounded-xl font-bold text-lg disabled:opacity-60" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
-          {busy ? "Guardando…" : cargarA !== "mostrador" ? `${cargarA === "cancha" ? "Cargar al turno" : "Cargar a la cuenta"}${renglones.length ? ` ${formatoPrecio(subtotal) || "$0"}` : ""}` : renglones.length === 0 ? "Cobrar" : `Cobrar ${formatoPrecio(subtotal) || "$0"}`}
+          {busy ? "Guardando…" : cargarA !== "mostrador" ? `${cargarA === "cancha" ? "Cargar al turno" : chequeoTope.pasa > 0 && renglones.length ? "Cargar igual" : "Cargar a la cuenta"}${renglones.length ? ` ${formatoPrecio(subtotal) || "$0"}` : ""}` : renglones.length === 0 ? "Cobrar" : `Cobrar ${formatoPrecio(subtotal) || "$0"}`}
         </button>
       )}
       {sinDestino && renglones.length > 0 && <p role="alert" className="text-center text-amber-300">{cargarA === "cancha" ? "Elegí a qué turno lo cargás." : "Elegí o escribí el cliente."}</p>}
@@ -19183,8 +19231,8 @@ async function guardarConsumos(accessToken, cuenta, items, otro) {
 /* Una cuenta: cobrar y ver todo lo anotado y pagado. Va dentro de la ficha del cliente (Clientes),
    que ya muestra el nombre y la vuelta a la lista. Los consumos se anotan desde el Mostrador
    (Cargar a: Cliente) o desde Cobros del torneo (+ Consumo). */
-function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDueno, onChanged }) {
-  const [movs, setMovs] = useState(null);
+function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDueno, onChanged, topeGeneral = null }) {
+  const [movs, setMovs] = useState(null); // filas del extracto con su saldo, del más viejo al más nuevo
   const [cobrando, setCobrando] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -19192,18 +19240,24 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
   const [anulando, setAnulando] = useState(null);
   const [inscripciones, setInscripciones] = useState([]); // jugadores de torneos vinculados a la cuenta
   const [cobrandoTodo, setCobrandoTodo] = useState(false);
+  const [periodo, setPeriodo] = useState("3meses"); // mes | 3meses | todo
+  const [abierto, setAbierto] = useState(null); // id del renglón con el detalle abierto
+  const [ventas, setVentas] = useState({}); // ventaId -> { items, venta } | "error"
+  const [editTope, setEditTope] = useState(null); // texto del tope propio que se está escribiendo
   const saldo = saldoDe(cuenta);
   const debeInscripciones = inscripciones.reduce((s, i) => s + Number(i.debe), 0);
   const total = Math.max(0, saldo) + debeInscripciones;
+  const tope = topeDe(cuenta.tope, topeGeneral);
+  const libre = tope == null ? null : Math.max(0, tope - total);
 
   const load = useCallback(async () => {
     try {
-      const [cs, ps] = await Promise.all([
-        supabaseTable(`cuenta_consumos?cuenta_id=eq.${cuenta.id}&order=created_at.desc`, { accessToken }),
-        supabaseTable(`cuenta_pagos?cuenta_id=eq.${cuenta.id}&order=created_at.desc`, { accessToken }),
+      const [ext, ins] = await Promise.all([
+        supabaseRpc("extracto_cuenta", { p_cuenta: cuenta.id }, accessToken),
+        supabaseRpc("inscripciones_de_cuenta", { p_cuenta: cuenta.id }, accessToken).catch(() => []),
       ]);
-      setMovs([...cs.map((c) => ({ ...c, tipo: "consumo" })), ...ps.map((p) => ({ ...p, tipo: "pago" }))].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)));
-      setInscripciones((await supabaseRpc("inscripciones_de_cuenta", { p_cuenta: cuenta.id }, accessToken).catch(() => [])) || []);
+      setMovs(armarExtracto(ext || []));
+      setInscripciones(ins || []);
       setError("");
     } catch { setError("No se pudo cargar la cuenta."); }
   }, [cuenta.id, accessToken]);
@@ -19212,7 +19266,7 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
   // Devuelve true si salió bien
   const run = async (fn, okMsg) => {
     setBusy(true); setError(""); setAviso("");
-    try { await fn(); await onChanged(); await load(); if (okMsg) setAviso(okMsg); return true; } catch (e) { setError(pedidoErrorText(e) !== PEDIDO_ERRORES_GENERICO ? pedidoErrorText(e) : reservaErrorText(e)); return false; }
+    try { await fn(); await onChanged(); await load(); if (okMsg) setAviso(okMsg); return true; } catch (e) { setError(e.message === "solo_dueno" || /solo_dueno/.test(e.message || "") ? "El tope lo cambia solo el dueño." : pedidoErrorText(e) !== PEDIDO_ERRORES_GENERICO ? pedidoErrorText(e) : reservaErrorText(e)); return false; }
     finally { setBusy(false); }
   };
   // partes: [{ medio, monto }] (uno o dos medios): un pago por cada una
@@ -19240,37 +19294,88 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
   };
   const anular = (m) => run(async () => {
     // Un renglón "Venta #N" del mostrador se anula con la venta entera (vuelve el stock y la venta queda anulada)
-    const venta = m.tipo === "consumo" ? (await supabaseTable(`ventas?consumo_id=eq.${m.id}&anulada=is.false&select=id`, { accessToken }))[0] : null;
-    if (venta) await supabaseRpc("anular_venta", { p_venta: venta.id }, accessToken);
+    if (m.venta_id) await supabaseRpc("anular_venta", { p_venta: m.venta_id }, accessToken);
     else await supabaseTable(`${m.tipo === "pago" ? "cuenta_pagos" : "cuenta_consumos"}?id=eq.${m.id}`, { method: "DELETE", accessToken, prefer: "return=minimal" });
-    setAnulando(null);
+    setAnulando(null); setAbierto(null);
   });
+  const guardarTope = () => {
+    const texto = (editTope || "").trim();
+    const valor = texto === "" ? null : leerPrecio(texto);
+    if (texto !== "" && valor == null) { setError("Escribí el tope en pesos, o dejalo vacío para usar el general."); return; }
+    run(async () => {
+      await supabaseTable(`cuentas?id=eq.${cuenta.id}`, { method: "PATCH", body: { tope: valor }, accessToken, prefer: "return=minimal" });
+      setEditTope(null);
+    }, valor == null ? "Usa el tope general." : `Tope de ${formatoPrecio(valor) || "$0"} para esta cuenta.`);
+  };
+  // Detalle de una venta del Mostrador (se trae al abrirla)
+  const abrir = async (m) => {
+    const id = m.id || `${m.tipo}|${m.fecha}|${m.descripcion}`;
+    if (abierto === id) { setAbierto(null); return; }
+    setAbierto(id);
+    if (m.venta_id && !ventas[m.venta_id]) {
+      try {
+        const [items, [venta]] = await Promise.all([
+          supabaseTable(`venta_items?venta_id=eq.${m.venta_id}&select=descripcion,cantidad,precio_unitario`, { accessToken }),
+          supabaseTable(`ventas?id=eq.${m.venta_id}&select=numero,subtotal,ajuste,total,vendido_por_email,created_at`, { accessToken }),
+        ]);
+        setVentas((v) => ({ ...v, [m.venta_id]: { items: items || [], venta } }));
+      } catch { setVentas((v) => ({ ...v, [m.venta_id]: "error" })); }
+    }
+  };
   const cuando = (iso) => new Date(iso).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
-  // Detalle para el WhatsApp: lo consumido desde el último pago
-  const ultimoPago = (movs || []).find((m) => m.tipo === "pago");
-  const pendientes = (movs || []).filter((m) => m.tipo === "consumo" && (!ultimoPago || m.created_at > ultimoPago.created_at)).reverse();
-  const lineasInscripcion = inscripciones.filter((i) => Number(i.debe) > 0).map((i) => `inscripción ${i.torneo} (${i.categoria}) ${formatoPrecio(i.debe)}`);
-  const detalleWa = [...(saldo > 0 ? pendientes.map((m) => `${m.cantidad} ${m.descripcion}`) : []), ...lineasInscripcion];
-  const mensaje = `Hola ${cuenta.nombre}, te paso tu cuenta en ${complejoNombre}: ${detalleWa.join(", ")}${detalleWa.length ? ". " : ""}Total a pagar: ${formatoPrecio(total)}. ¡Gracias!`;
+  const dia = (iso) => new Date(iso).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
+  const fechaAr = (iso) => fechaArgentina(iso);
+  const { anterior, filas } = movs ? extractoDesde(movs, desdeFiltro(periodo, hoyArgentina()), (f) => fechaAr(f.fecha)) : { anterior: 0, filas: [] };
+  const titulo = (m) => {
+    if (m.tipo === "pago") return `Pago · ${medioCobroLabel(m.medio)}`;
+    if (m.tipo === "pago_inscripcion") return `${m.descripcion} · ${medioCobroLabel(m.medio)}`;
+    if (m.tipo === "inscripcion") return m.descripcion;
+    return m.venta_numero ? `Venta #${m.venta_numero}` : `${m.cantidad} × ${m.descripcion}`;
+  };
+  const esPago = (m) => m.tipo === "pago" || m.tipo === "pago_inscripcion";
+  const anulable = (m) => esDueno && (m.tipo === "pago" || m.tipo === "consumo");
+  const plata = (n) => (n ? Math.round(n).toLocaleString("es-AR") : "");
+
+  // WhatsApp con el extracto: los movimientos desde la última vez que la cuenta quedó en cero
+  const desdeCero = (() => {
+    if (!movs) return [];
+    let i = movs.length - 1;
+    while (i >= 0 && movs[i].saldo > 0) i -= 1;
+    return movs.slice(i + 1);
+  })();
+  const lineasWa = desdeCero.map((m) => `${dia(m.fecha)} ${titulo(m)}${m.tipo === "consumo" && m.venta_numero ? ` (${m.descripcion})` : ""}: ${esPago(m) ? "−" : ""}${formatoPrecio(esPago(m) ? m.haber : m.debe)}`);
+  const mensaje = `Hola ${cuenta.nombre}, te paso tu cuenta en ${complejoNombre}:\n${lineasWa.join("\n")}${lineasWa.length ? "\n" : ""}Total a pagar: ${formatoPrecio(total)}. ¡Gracias!`;
+  const mensajeVenta = (d) => `Hola ${cuenta.nombre}, te paso el detalle de la venta #${d.venta.numero} en ${complejoNombre} (${cuando(d.venta.created_at)}):\n${d.items.map((it) => `${it.cantidad} × ${it.descripcion}: ${formatoPrecio(it.cantidad * it.precio_unitario)}`).join("\n")}\nTotal: ${formatoPrecio(d.venta.total)}. Quedó a tu cuenta.`;
+  const linkWa = (texto) => (cuenta.telefono ? waLink(cuenta.telefono, texto) : `https://wa.me/?text=${encodeURIComponent(texto)}`);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <div className="flex-1 min-w-[10rem]">
           <h3 className="text-sm uppercase tracking-wide text-teal-400">Cuenta de la cantina</h3>
+          <p className="text-xs text-teal-500 mt-0.5">
+            {tope == null ? "Sin tope de fiado" : `Tope ${formatoPrecio(tope) || "$0"}${cuenta.tope != null ? " (propio)" : " (general)"}`}
+            {esDueno && editTope === null && <button type="button" onClick={() => setEditTope(cuenta.tope != null ? String(Math.round(cuenta.tope)) : "")} className="ml-2 text-lime-400 underline">Cambiar</button>}
+          </p>
         </div>
-        <span className="text-lg font-semibold" style={{ color: total > 0 ? "#f87171" : BRAND.lime }}>{total > 0 ? `Debe ${formatoPrecio(total)}` : saldo < 0 ? `A favor ${formatoPrecio(-saldo)}` : "Al día"}</span>
+        <div className="text-right">
+          <span className="text-lg font-semibold" style={{ color: total > 0 ? "#f87171" : BRAND.lime }}>{total > 0 ? `Debe ${formatoPrecio(total)}` : saldo < 0 ? `A favor ${formatoPrecio(-saldo)}` : "Al día"}</span>
+          {tope != null && total > 0 && <p className={`text-xs ${total > tope ? "text-amber-300" : "text-teal-400"}`}>{total > tope ? `Pasó el tope por ${formatoPrecio(total - tope)}` : `Le quedan ${formatoPrecio(libre) || "$0"} de tope`}</p>}
+        </div>
       </div>
-      {debeInscripciones > 0 && (
-        <div className="rounded-lg border border-amber-400/40 p-3 space-y-1">
-          <p className="text-xs uppercase tracking-wide text-amber-300">También debe</p>
-          {inscripciones.filter((i) => Number(i.debe) > 0).map((i) => (
-            <p key={`${i.torneo_id}|${i.categoria_id}|${i.pareja_id}|${i.jugador}`} className="flex justify-between gap-2 text-teal-200">
-              <span>Inscripción {i.torneo} · {i.categoria} · {i.nombre}</span>
-              <span className="text-amber-300 shrink-0">{formatoPrecio(i.debe)}</span>
-            </p>
-          ))}
-          {saldo > 0 && <p className="flex justify-between gap-2 text-teal-200"><span>Consumos</span><span className="text-amber-300">{formatoPrecio(saldo)}</span></p>}
+      {tope != null && tope > 0 && total > 0 && (
+        <div className="h-1.5 rounded-full bg-teal-950 overflow-hidden" aria-hidden="true">
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.round((total / tope) * 100))}%`, backgroundColor: total > tope ? "#f87171" : total / tope >= 0.8 ? "#fbbf24" : BRAND.lime }} />
+        </div>
+      )}
+      {editTope !== null && (
+        <div className="rounded-lg border border-teal-700 p-3 space-y-2">
+          <p className="text-xs text-teal-400">Tope de fiado de esta cuenta. Vacío = usa el general{topeGeneral != null ? ` (${formatoPrecio(topeGeneral)})` : " (no hay)"}. Cuando una venta lo pasa, el Mostrador avisa pero deja cargarla.</p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input value={editTope} onChange={(e) => setEditTope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardarTope(); }} inputMode="numeric" placeholder="Ej: 30000" aria-label="Tope de la cuenta" className="w-40 px-3 py-2 rounded-lg border text-base" style={adminInput} autoFocus />
+            <button type="button" disabled={busy} onClick={guardarTope} className="px-4 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Guardar</button>
+            <button type="button" onClick={() => setEditTope(null)} className="text-teal-400">Cancelar</button>
+          </div>
         </div>
       )}
       {error && <p className="text-red-400">{error}</p>}
@@ -19278,8 +19383,8 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
 
       <div className="flex flex-wrap gap-2 items-center">
         {!cobrando && !cobrandoTodo && debeInscripciones > 0 && <button type="button" onClick={() => { setCobrandoTodo(true); }} className="px-4 py-2 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar todo {formatoPrecio(total)}</button>}
-        {!cobrando && !cobrandoTodo && saldo > 0 && <button type="button" onClick={() => { setCobrando(true); }} className="px-4 py-2 rounded-lg border border-lime-400 text-lime-400 font-semibold">{debeInscripciones > 0 ? "Solo consumos" : "Cobrar"}</button>}
-        {total > 0 && cuenta.telefono && <a href={waLink(cuenta.telefono, mensaje)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-lime-400 underline">Mandarle la cuenta por WhatsApp</a>}
+        {!cobrando && !cobrandoTodo && saldo > 0 && <button type="button" onClick={() => { setCobrando(true); }} className={debeInscripciones > 0 ? "px-4 py-2 rounded-lg border border-lime-400 text-lime-400 font-semibold" : "px-4 py-2 rounded-lg font-semibold"} style={debeInscripciones > 0 ? undefined : { backgroundColor: BRAND.lime, color: "#14181f" }}>{debeInscripciones > 0 ? "Solo consumos" : "Cobrar"}</button>}
+        {total > 0 && <a href={linkWa(mensaje)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg border border-teal-700 text-teal-200">Mandar el extracto por WhatsApp</a>}
       </div>
       {(cobrando || cobrandoTodo) && (
         <div className="rounded-lg border border-teal-700 p-3">
@@ -19290,25 +19395,66 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
       )}
 
       <div>
-        <p className="text-xs uppercase tracking-wide text-teal-500 mb-2">Movimientos</p>
-        {movs === null ? <p className="opacity-60">Cargando…</p> : movs.length === 0 ? <p className="text-teal-400">Todavía no tiene consumos.</p> : (
-          <ul className="divide-y divide-teal-900/60 rounded-lg border border-teal-900">
-            {movs.map((m) => (
-              <li key={m.id} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-xs text-teal-500 w-20">{cuando(m.created_at)}</span>
-                <span className="flex-1 min-w-[8rem] text-teal-100">
-                  {m.tipo === "pago" ? `Pago (${medioCobroLabel(m.medio)})` : `${m.cantidad} × ${m.descripcion}`}
-                  <span className="block text-xs text-teal-500 break-all">{m.cargado_por_email || m.cobrado_por_email}</span>
-                </span>
-                <span className="font-semibold" style={{ color: m.tipo === "pago" ? BRAND.lime : "#fca5a5" }}>{m.tipo === "pago" ? "−" : "+"}{formatoPrecio(m.tipo === "pago" ? m.monto : m.cantidad * m.precio_unitario)}</span>
-                {esDueno && (anulando === m.id ? (
-                  <span className="text-xs text-red-300">¿Anular? <button type="button" disabled={busy} onClick={() => anular(m)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
-                ) : (
-                  <button type="button" onClick={() => setAnulando(m.id)} className="text-xs text-red-400">Anular</button>
-                ))}
-              </li>
-            ))}
-          </ul>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <p className="flex-1 text-xs uppercase tracking-wide text-teal-500">Extracto</p>
+          {[["mes", "Este mes"], ["3meses", "3 meses"], ["todo", "Todo"]].map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setPeriodo(k)} className={`px-2.5 py-1 rounded-full border text-xs ${periodo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+          ))}
+        </div>
+        {movs === null ? <p className="opacity-60">Cargando…</p> : movs.length === 0 ? <p className="text-teal-400">Todavía no tiene movimientos.</p> : (
+          <div className="rounded-lg border border-teal-900 overflow-hidden">
+            <div className="grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-2 text-[11px] uppercase tracking-wide text-teal-400 border-b border-teal-900">
+              <span>Fecha</span><span>Movimiento</span><span className="text-right sm:hidden">Importe</span><span className="text-right hidden sm:block">Debe</span><span className="text-right hidden sm:block">Haber</span><span className="text-right">Saldo</span>
+            </div>
+            {periodo !== "todo" && (
+              <div className="grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-1.5 text-xs text-teal-500 border-b border-teal-900/60">
+                <span /><span>Saldo anterior</span><span /><span className="hidden sm:block" /><span className="text-right tabular-nums">{plata(anterior) || "0"}</span>
+              </div>
+            )}
+            {filas.length === 0 && <p className="px-3 py-2 text-teal-400 text-xs">Sin movimientos en este período.</p>}
+            {filas.map((m) => {
+              const id = m.id || `${m.tipo}|${m.fecha}|${m.descripcion}`;
+              const d = m.venta_id ? ventas[m.venta_id] : null;
+              return (
+                <div key={id} className="border-b border-teal-900/60 last:border-b-0" style={esPago(m) ? { backgroundColor: `${BRAND.lime}0d` } : undefined}>
+                  <button type="button" onClick={() => abrir(m)} className="w-full grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-2 text-left items-center hover:bg-white/5">
+                    <span className="text-xs text-teal-500">{dia(m.fecha)}</span>
+                    <span className={`min-w-0 truncate ${esPago(m) ? "text-lime-400" : m.tipo === "inscripcion" ? "text-amber-200" : "text-slate-100"}`}>{titulo(m)}{m.venta_id && <span className="text-teal-500"> ›</span>}</span>
+                    <span className="text-right tabular-nums sm:hidden" style={{ color: esPago(m) ? BRAND.lime : "#e2e8f0" }}>{esPago(m) ? `−${plata(m.haber)}` : plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-slate-200 hidden sm:block">{plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-lime-400 hidden sm:block">{plata(m.haber)}</span>
+                    <span className="text-right tabular-nums" style={{ color: m.saldo > 0 ? "#fca5a5" : BRAND.lime }}>{m.saldo < 0 ? `−${plata(-m.saldo)}` : plata(m.saldo) || "0"}</span>
+                  </button>
+                  {abierto === id && (
+                    <div className="px-3 pb-3 pt-1 space-y-2 text-xs">
+                      {m.venta_id ? (
+                        !d ? <p className="text-teal-400">Cargando la venta…</p> : d === "error" ? <p className="text-red-400">No se pudo cargar la venta.</p> : (
+                          <div className="rounded-lg border border-dashed border-teal-800 p-2.5 space-y-1 max-w-sm">
+                            {d.items.map((it, i) => (
+                              <p key={i} className="flex justify-between gap-2 text-slate-200"><span>{it.cantidad} × {it.descripcion}</span><span className="tabular-nums">{formatoPrecio(it.cantidad * it.precio_unitario)}</span></p>
+                            ))}
+                            {Number(d.venta.ajuste) !== 0 && <p className="flex justify-between gap-2 text-teal-400"><span>{Number(d.venta.ajuste) < 0 ? "Descuento" : "Recargo"}</span><span className="tabular-nums">{formatoPrecio(Math.abs(d.venta.ajuste))}</span></p>}
+                            <p className="flex justify-between gap-2 text-slate-100 font-semibold border-t border-teal-900 pt-1"><span>Total</span><span className="tabular-nums">{formatoPrecio(d.venta.total)}</span></p>
+                            <p className="text-teal-500">{cuando(d.venta.created_at)}{d.venta.vendido_por_email ? ` · cargó ${d.venta.vendido_por_email}` : ""}</p>
+                          </div>
+                        )
+                      ) : (
+                        <p className="text-teal-400">{cuando(m.fecha)}{m.tipo === "consumo" && m.cantidad > 1 ? ` · ${m.cantidad} × ${formatoPrecio(m.debe / m.cantidad)}` : ""}{m.por_email ? ` · ${esPago(m) ? "cobró" : "cargó"} ${m.por_email}` : ""}{m.tipo === "inscripcion" ? " · se cobra con \"Cobrar todo\" o desde Cobros del torneo" : m.tipo === "pago_inscripcion" ? " · se anula desde Cobros del torneo" : ""}</p>
+                      )}
+                      <div className="flex flex-wrap gap-3 items-center">
+                        {d && d !== "error" && <a href={linkWa(mensajeVenta(d))} target="_blank" rel="noopener noreferrer" className="text-lime-400 underline">Compartir por WhatsApp</a>}
+                        {anulable(m) && (anulando === id ? (
+                          <span className="text-red-300">{m.venta_id ? "Se anula la venta entera y vuelve el stock. " : ""}¿Anular? <button type="button" disabled={busy} onClick={() => anular(m)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
+                        ) : (
+                          <button type="button" onClick={() => setAnulando(id)} className="text-red-400">Anular</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>
