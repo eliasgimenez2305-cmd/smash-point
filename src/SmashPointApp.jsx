@@ -11463,7 +11463,7 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
   const planDe = (tipo, ref) => misPlanes.find((f) => f.tipo === tipo && f.ref_id === ref);
   const orgBloqueado = !colaborador && PLAN_BLOQUEA.includes(planDe("organizador", organizer.id)?.estado);
   // Reportes: salvo que todos sus complejos tengan un plan sin Reportes
-  const verReportes = !colaborador && complejosOperativos.length > 0 && !complejosOperativos.every((c) => { const f = planDe("complejo", c.id); return f && f.plan_nombre && f.reportes === false; });
+  const verReportes = !colaborador && complejosOperativos.length > 0 && !complejosOperativos.every((c) => { const f = planDe("complejo", c.id) || planDe("organizador", organizer.id); return f && f.plan_nombre && f.reportes === false; });
   // Caja: no con un plan de organizador solo de Torneos (sin complejos que operen)
   const planOrg = planDe("organizador", organizer.id);
   const verCaja = !colaborador && funciones.cantina && (complejosOperativos.length > 0 || !planOrg?.plan_nombre || planOrg.modulo_reservas || planOrg.modulo_cantina);
@@ -15905,125 +15905,218 @@ function PlanesEditor({ planes, clientes, accessToken, onChanged }) {
 
 /* Alta y edición de un cliente: se vincula con una publicidad, organizador, profe o complejo de la app,
    con su plan, su modo (prueba, bonificado o pago) y hasta cuándo */
-function ClienteForm({ inicial, opciones, clientes, planes = [], onGuardar, onCancelar }) {
-  const [form, setForm] = useState(() => ({
-    tipo: inicial?.tipo || "publicidad", refId: inicial?.ref_id || "", nombre: inicial?.nombre || "",
-    telefono: inicial?.telefono ? formatArPhone(inicial.telefono) : "", cuota: inicial?.cuota_mensual != null ? String(Math.round(inicial.cuota_mensual)) : "",
-    desde: inicial?.desde || hoyArgentina().slice(0, 7), nota: inicial?.nota || "",
-    planId: inicial?.plan_id || "", modo: inicial?.modo || "prueba", vence: inicial?.vence || sumarDias(hoyArgentina(), 30),
-    gracia: String(inicial?.dias_gracia ?? 7), suspendido: !!inicial?.suspendido,
-  }));
+/* Lo que va a ver una cuenta con un plan, en palabras del panel */
+function seccionesDelPlan(p) {
+  if (!p) return { si: [], no: [] };
+  if (p.tipo_cobro === "por_torneo" || p.tipo_cobro === "por_torneo_corto") return { si: ["Torneos (paga cada uno que publica)"], no: [] };
+  const si = [];
+  const no = [];
+  (p.modulo_torneos ? si : no).push("Torneos");
+  (p.modulo_reservas ? si : no).push("Reservas");
+  (p.modulo_cantina ? si : no).push("Cantina");
+  if (p.modulo_reservas || p.modulo_cantina) si.push("Clientes", "Caja del día", "Caja");
+  if (p.reportes && (p.modulo_reservas || p.modulo_cantina)) si.push("Reportes");
+  return { si, no };
+}
+const planNecesitaComplejo = (p) => !!p && (p.modulo_reservas || p.modulo_cantina) && !p.tipo_cobro?.startsWith("por_torneo");
+const mesSiguiente = (fecha) => sumarMeses(fecha.slice(0, 7), 1);
+
+/* Alta o edición de un cliente de la plataforma, en tres preguntas: qué cuenta, qué plan y cómo paga.
+   El cliente de la app es la CUENTA (el organizador que entra): su plan vale para todos sus complejos
+   (ver 20261057_planes_por_cuenta.sql). Si el plan necesita un complejo (Reservas o Cantina) y la cuenta
+   no tiene, se elige la sede del directorio y se crea al guardar. Los clientes viejos de tipo "complejo"
+   pasan a ser de la cuenta dueña al guardarlos. */
+function ClienteForm({ inicial, opciones, clientes, planes = [], cuentas = [], complejos = [], venues = [], funciones = {}, onGuardar, onCancelar }) {
+  const hoy = hoyArgentina();
+  const [form, setForm] = useState(() => {
+    const t = inicial?.tipo;
+    const tipo = !inicial ? "cuenta" : t === "organizador" || t === "complejo" ? "cuenta" : t;
+    const cuentaId = t === "organizador" ? inicial.ref_id || "" : t === "complejo" ? complejos.find((x) => x.id === inicial.ref_id)?.dueno_id || "" : "";
+    // Cómo paga: "mes" (cuota desde un mes; antes, gratis), "gratis" (sin cobrar) o "torneo" (créditos)
+    let pago = "mes";
+    let desde = inicial?.desde || hoy.slice(0, 7);
+    if (inicial?.modo === "por_torneo") pago = "torneo";
+    else if ((inicial?.modo === "bonificado" || inicial?.modo === "prueba") && inicial?.cuota_mensual == null) pago = "gratis";
+    else if ((inicial?.modo === "bonificado" || inicial?.modo === "prueba") && inicial?.vence) desde = [desde, mesSiguiente(inicial.vence)].sort().pop();
+    return {
+      tipo, cuentaId, refId: tipo === "cuenta" ? "" : inicial?.ref_id || "", nombre: inicial?.nombre || "",
+      telefono: inicial?.telefono ? formatArPhone(inicial.telefono) : "", nota: inicial?.nota || "",
+      planId: inicial?.plan_id || "", pago, desde, cuota: inicial?.cuota_mensual != null ? String(Math.round(inicial.cuota_mensual)) : "",
+      sedeId: t === "complejo" ? inicial.ref_id || "" : "", gracia: String(inicial?.dias_gracia ?? 7), suspendido: !!inicial?.suspendido,
+    };
+  });
+  const [mas, setMas] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  // Lo que ya es cliente no se ofrece de nuevo (salvo el que se está editando)
-  const usados = new Set(clientes.filter((c) => c.id !== inicial?.id && c.ref_id).map((c) => `${c.tipo}|${c.ref_id}`));
-  const lista = (opciones[form.tipo] || []).filter((o) => !usados.has(`${form.tipo}|${o.id}`));
+  const plan = planes.find((p) => p.id === form.planId) || null;
 
+  // Cuentas que ya son clientes no se ofrecen de nuevo (salvo la que se edita)
+  const otros = clientes.filter((c) => c.id !== inicial?.id && c.activo !== false);
+  const cuentaUsada = (id) => otros.some((c) => (c.tipo === "organizador" && c.ref_id === id) || (c.tipo === "complejo" && complejos.find((x) => x.id === c.ref_id)?.dueno_id === id));
+  const listaCuentas = cuentas.filter((o) => !cuentaUsada(o.id) || o.id === form.cuentaId);
+  const usadosRef = new Set(otros.filter((c) => c.ref_id).map((c) => `${c.tipo}|${c.ref_id}`));
+  const listaRef = (opciones[form.tipo] || []).filter((o) => !usadosRef.has(`${form.tipo}|${o.id}`));
+
+  const suyos = complejos.filter((x) => form.cuentaId && x.dueno_id === form.cuentaId);
+  const faltaSede = form.tipo === "cuenta" && planNecesitaComplejo(plan) && suyos.length === 0;
+  // Sedes que se pueden usar: sin dueño o ya de esta cuenta
+  const sedes = venues.filter((v) => { const x = complejos.find((c) => c.id === v.id); return !x || !x.dueno_id || x.dueno_id === form.cuentaId; });
+
+  const elegirCuenta = (id) => {
+    const o = cuentas.find((x) => x.id === id);
+    const parecida = o && sedes.find((v) => claveNombre(v.name) === claveNombre(o.name));
+    setForm((f) => ({ ...f, cuentaId: id, nombre: f.nombre || o?.name?.toUpperCase() || "", sedeId: f.sedeId || parecida?.id || "" }));
+  };
+  const elegirPlan = (p) => setForm((f) => ({
+    ...f, planId: p ? p.id : "",
+    pago: p?.tipo_cobro?.startsWith("por_torneo") ? "torneo" : f.pago === "torneo" ? "mes" : f.pago,
+    cuota: p?.precio != null && !p.tipo_cobro?.startsWith("por_torneo") ? String(Math.round(p.precio)) : f.cuota,
+  }));
   const vincular = (refId) => {
-    const o = lista.find((x) => x.id === refId);
+    const o = listaRef.find((x) => x.id === refId);
     setForm((f) => ({ ...f, refId, nombre: o?.nombre || f.nombre, telefono: o?.telefono ? formatArPhone(o.telefono) : f.telefono }));
   };
+
   const guardar = async () => {
     const telefono = form.telefono.trim() ? normalizeArPhone(form.telefono) : null;
+    const cuota = form.pago === "mes" ? leerPrecio(form.cuota) : null;
+    if (form.tipo === "cuenta" && !form.cuentaId) { setError("Elegí la cuenta."); return; }
     if (!form.nombre.trim()) { setError("Poné el nombre."); return; }
     if (form.telefono.trim() && !telefono) { setError("Revisá el WhatsApp: número de Argentina con característica."); return; }
+    if (form.pago === "mes" && !cuota) { setError("Poné la cuota por mes (o elegí \"Gratis\")."); return; }
+    if (faltaSede && !form.sedeId) { setError("Elegí la sede del directorio: el plan incluye Reservas o Cantina y la cuenta todavía no tiene complejo."); return; }
     setBusy(true); setError("");
     try {
       const gracia = Number.parseInt(form.gracia, 10);
       await onGuardar({
-        tipo: form.tipo, ref_id: form.tipo === "otro" ? null : form.refId || null, nombre: form.nombre.trim(), telefono, cuota_mensual: leerPrecio(form.cuota), desde: form.desde || hoyArgentina().slice(0, 7), nota: form.nota.trim() || null,
-        plan_id: form.planId || null, modo: form.modo, vence: form.modo === "pago" || form.modo === "por_torneo" ? null : form.vence || null,
+        tipo: form.tipo === "cuenta" ? "organizador" : form.tipo,
+        ref_id: form.tipo === "cuenta" ? form.cuentaId : form.tipo === "otro" ? null : form.refId || null,
+        nombre: form.nombre.trim(), telefono, nota: form.nota.trim() || null,
+        plan_id: form.planId || null,
+        modo: form.pago === "torneo" ? "por_torneo" : form.pago === "gratis" ? "bonificado" : "pago",
+        vence: null, cuota_mensual: cuota, desde: form.desde || hoy.slice(0, 7),
         dias_gracia: Number.isFinite(gracia) ? Math.min(60, Math.max(0, gracia)) : 7, suspendido: form.suspendido,
-      });
-    } catch (e) { setError(reservaErrorText(e)); setBusy(false); }
+      }, { sedeId: faltaSede ? form.sedeId : null });
+    } catch (e) { setError(e.message === "sede_ocupada" ? "Esa sede ya tiene otro dueño." : reservaErrorText(e)); setBusy(false); }
   };
+
   const campo = "w-full px-3 py-2 rounded border text-sm";
+  const paso = (n, t) => <p className="text-xs uppercase tracking-wide text-teal-400">{n} · {t}</p>;
+  // Planes que se ofrecen: todos los de cuentas (organizador o complejo), activos o el que ya tiene
+  const planesCuenta = planes.filter((p) => p.para !== "publicidad" && (p.activo !== false || p.id === form.planId));
+  const desactivados = planes.filter((p) => p.para !== "publicidad" && p.activo === false && p.id !== form.planId).length;
+  const planesOtros = planes.filter((p) => p.para === form.tipo && (p.tipo_cobro || "mensual") === "mensual" && (p.activo !== false || p.id === form.planId));
+  const ve = seccionesDelPlan(plan);
+  const cuentaNombre = cuentas.find((o) => o.id === form.cuentaId)?.name;
+  const apagadas = [plan?.modulo_reservas && !funciones.reservas && "Reservas", plan?.modulo_cantina && !funciones.cantina && "Cantina"].filter(Boolean);
+  const mesAntes = sumarMeses(form.desde || hoy.slice(0, 7), -1);
 
   return (
-    <div className="border border-teal-700 rounded-lg p-3 space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Tipo</label>
-          <select value={form.tipo} onChange={(e) => setForm((f) => ({ ...f, tipo: e.target.value, refId: "" }))} className={campo} style={adminInput}>
-            {TIPOS_CLIENTE.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+    <div className="border border-teal-700 rounded-lg p-3 space-y-4">
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo de cliente">
+        {[["cuenta", "Cuenta de la app"], ["publicidad", "Publicidad"], ["profe", "Profe"], ["otro", "Otro"]].map(([k, l]) => (
+          <button key={k} type="button" role="radio" aria-checked={form.tipo === k} onClick={() => setForm((f) => ({ ...f, tipo: k, refId: "", planId: k === "cuenta" ? f.planId : "" }))} className={`px-3 py-1.5 rounded-lg border text-sm ${form.tipo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+        ))}
+      </div>
+
+      {/* 1 · Quién */}
+      <div className="space-y-2">
+        {paso(1, form.tipo === "cuenta" ? "¿Qué cuenta?" : "¿Quién es?")}
+        {form.tipo === "cuenta" ? (
+          <>
+            <select value={form.cuentaId} onChange={(e) => elegirCuenta(e.target.value)} className={campo} style={adminInput} aria-label="Cuenta">
+              <option value="">Elegir la cuenta…</option>
+              {listaCuentas.map((o) => <option key={o.id} value={o.id}>{o.name}{o.username && o.username !== o.name ? ` (usuario ${o.username})` : ""}</option>)}
+            </select>
+            {form.cuentaId && <p className="text-xs text-teal-500">{suyos.length > 0 ? `Complejo${suyos.length === 1 ? "" : "s"}: ${suyos.map((x) => venues.find((v) => v.id === x.id)?.name || x.id).join(", ")}` : "Todavía no tiene complejo."}</p>}
+          </>
+        ) : form.tipo !== "otro" && (
+          <select value={form.refId} onChange={(e) => vincular(e.target.value)} className={campo} style={adminInput} aria-label="De la app">
+            <option value="">Elegir…</option>
+            {listaRef.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
           </select>
+        )}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input value={form.nombre} onChange={(e) => set("nombre", e.target.value)} maxLength={80} placeholder="Nombre para la caja" aria-label="Nombre" className={campo} style={adminInput} />
+          <input type="tel" value={form.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="WhatsApp (opcional)" aria-label="WhatsApp" className={campo} style={adminInput} />
         </div>
-        {form.tipo !== "otro" && (
-          <div>
-            <label className="block text-xs text-teal-400 mb-1">De la app</label>
-            <select value={form.refId} onChange={(e) => vincular(e.target.value)} className={campo} style={adminInput}>
-              <option value="">Elegir…</option>
-              {lista.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+      </div>
+
+      {/* 2 · Plan */}
+      <div className="space-y-2">
+        {paso(2, "¿Qué plan?")}
+        {form.tipo === "cuenta" ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {planesCuenta.map((p) => (
+              <button key={p.id} type="button" onClick={() => elegirPlan(form.planId === p.id ? null : p)} aria-pressed={form.planId === p.id}
+                className={`text-left rounded-lg border p-2.5 ${form.planId === p.id ? "border-lime-400" : "border-teal-800 hover:border-teal-600"}`} style={form.planId === p.id ? { backgroundColor: `${BRAND.lime}14` } : undefined}>
+                <span className="block text-slate-100 font-semibold">{p.nombre}{p.precio != null && <span className="font-normal text-teal-300"> · {formatoPrecio(p.precio)}{p.tipo_cobro?.startsWith("por_torneo") ? " por torneo" : "/mes"}</span>}{p.activo === false && <span className="text-xs font-normal text-slate-400"> · no se ofrece</span>}</span>
+                <span className="block text-xs text-teal-500">{incluyePlan(p)}</span>
+              </button>
+            ))}
+            {planesCuenta.length === 0 && <p className="text-teal-400">No hay planes cargados: armalos en la pestaña "Planes".</p>}
+            {desactivados > 0 && <p className="sm:col-span-2 text-xs text-slate-500">Hay {desactivados} plan{desactivados === 1 ? "" : "es"} desactivado{desactivados === 1 ? "" : "s"}: se prenden en la pestaña "Planes".</p>}
+          </div>
+        ) : planesOtros.length > 0 ? (
+          <select value={form.planId} onChange={(e) => elegirPlan(planes.find((x) => x.id === e.target.value) || null)} className={campo} style={adminInput} aria-label="Plan">
+            <option value="">Sin plan</option>
+            {planesOtros.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.precio != null ? ` · ${formatoPrecio(p.precio)}/mes` : ""}</option>)}
+          </select>
+        ) : <p className="text-xs text-teal-500">Sin plan: solo la cuota.</p>}
+        {faltaSede && (
+          <div className="rounded-lg border border-amber-400/40 p-2.5 space-y-1.5">
+            <p className="text-xs text-amber-200">Este plan incluye {[plan.modulo_reservas && "Reservas", plan.modulo_cantina && "Cantina"].filter(Boolean).join(" y ")} y la cuenta todavía no tiene complejo. Elegí su sede del directorio: al guardar queda como su complejo.</p>
+            <select value={form.sedeId} onChange={(e) => set("sedeId", e.target.value)} className={campo} style={adminInput} aria-label="Sede del directorio">
+              <option value="">Elegir la sede…</option>
+              {sedes.map((v) => <option key={v.id} value={v.id}>{v.name}{v.address ? ` · ${v.address}` : ""}</option>)}
             </select>
           </div>
         )}
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Nombre</label>
-          <input value={form.nombre} onChange={(e) => set("nombre", e.target.value)} maxLength={80} className={campo} style={adminInput} />
-        </div>
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">WhatsApp (opcional)</label>
-          <input type="tel" value={form.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="Ej: 3446 123456" className={campo} style={adminInput} />
-        </div>
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Cuota mensual (vacío = sin cuota)</label>
-          <input inputMode="numeric" value={form.cuota} onChange={(e) => set("cuota", e.target.value)} placeholder="Ej: 20000" className={campo} style={adminInput} />
-        </div>
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Paga desde</label>
-          <input type="month" value={form.desde} onChange={(e) => set("desde", e.target.value)} className={campo} style={adminInput} />
-        </div>
       </div>
-      {(() => {
-        const opcionesPlan = planes.filter((pl) => pl.para === form.tipo && (pl.tipo_cobro || "mensual") === "mensual" && (pl.activo || pl.id === form.planId));
-        const elegir = (id) => {
-          const pl = planes.find((x) => x.id === id);
-          setForm((f) => ({ ...f, planId: id, cuota: pl?.precio != null ? String(Math.round(pl.precio)) : f.cuota }));
-        };
-        const plazo = (dias) => set("vence", sumarDias(hoyArgentina(), dias));
-        return (
-          <div className="rounded-lg border border-teal-800 p-3 space-y-3">
-            <p className="text-xs uppercase tracking-wide text-teal-400">Plan</p>
-            {opcionesPlan.length > 0 && (
-              <div>
-                <select value={form.planId} onChange={(e) => elegir(e.target.value)} className={campo} style={adminInput}>
-                  <option value="">Sin plan</option>
-                  {opcionesPlan.map((pl) => <option key={pl.id} value={pl.id}>{pl.nombre}{pl.precio != null ? ` · ${formatoPrecio(pl.precio)}/mes` : ""}</option>)}
-                </select>
-                {form.planId && <p className="text-xs text-teal-500 mt-1">{incluyePlan(planes.find((x) => x.id === form.planId))}</p>}
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Modo">
-              {MODOS_PLAN.filter(([k]) => k !== "por_torneo" || form.tipo === "organizador").map(([k, l]) => (
-                <button key={k} type="button" role="radio" aria-checked={form.modo === k} onClick={() => set("modo", k)} className={`px-3 py-1.5 rounded-lg border text-sm ${form.modo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
-              ))}
-            </div>
-            {form.modo === "prueba" && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-teal-300">Prueba hasta</span>
-                <input type="date" value={form.vence} onChange={(e) => set("vence", e.target.value)} className="px-2 py-1.5 rounded border text-sm" style={adminInput} />
-                {[15, 30, 60].map((d) => <button key={d} type="button" onClick={() => plazo(d)} className="text-xs px-2 py-1 rounded border border-teal-800 text-teal-300">{d} días</button>)}
-              </div>
-            )}
-            {form.modo === "bonificado" && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-teal-300">Gratis hasta</span>
-                <input type="date" value={form.vence || ""} onChange={(e) => set("vence", e.target.value)} className="px-2 py-1.5 rounded border text-sm" style={adminInput} />
-                <button type="button" onClick={() => set("vence", "")} className="text-xs px-2 py-1 rounded border border-teal-800 text-teal-300">Sin fecha</button>
-              </div>
-            )}
-            {form.modo === "pago" && <p className="text-xs text-teal-500">Queda cubierto hasta el último mes de cuota que le cobres en "Caja del mes".</p>}
-            {form.modo === "por_torneo" && <p className="text-xs text-teal-500">No paga cuota: cada torneo que publica usa un crédito. Los créditos se los cargás desde la lista de clientes.</p>}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-              <label className="flex items-center gap-2 text-teal-300">Días de gracia al vencer <input inputMode="numeric" value={form.gracia} onChange={(e) => set("gracia", e.target.value)} className="w-16 px-2 py-1 rounded border text-sm" style={adminInput} /></label>
-              <label className="flex items-center gap-2 text-teal-300"><input type="checkbox" checked={form.suspendido} onChange={(e) => set("suspendido", e.target.checked)} /> Suspendido</label>
-            </div>
-            {form.tipo === "complejo" && form.planId && <p className="text-[11px] text-teal-500">Al guardar, los módulos del complejo (Torneos, Reservas, Cantina) quedan como dice el plan.</p>}
+
+      {/* 3 · Cómo paga */}
+      {form.pago !== "torneo" && (
+        <div className="space-y-2">
+          {paso(3, "¿Cómo paga?")}
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Cómo paga">
+            {[["mes", "Por mes"], ["gratis", "Gratis, sin cobrar"]].map(([k, l]) => (
+              <button key={k} type="button" role="radio" aria-checked={form.pago === k} onClick={() => set("pago", k)} className={`px-3 py-1.5 rounded-lg border text-sm ${form.pago === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+            ))}
           </div>
-        );
-      })()}
-      <input value={form.nota} onChange={(e) => set("nota", e.target.value)} maxLength={200} placeholder="Nota (opcional)" className={campo} style={adminInput} />
+          {form.pago === "mes" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs text-teal-400">Cuota por mes
+                <input inputMode="numeric" value={form.cuota} onChange={(e) => set("cuota", e.target.value)} placeholder="$" className={`mt-1 ${campo}`} style={adminInput} />
+              </label>
+              <label className="text-xs text-teal-400">Paga desde
+                <input type="month" value={form.desde} onChange={(e) => set("desde", e.target.value)} className={`mt-1 ${campo}`} style={adminInput} />
+              </label>
+              <p className="sm:col-span-2 text-xs text-teal-500">{form.desde > hoy.slice(0, 7) ? `Gratis hasta fin de ${etiquetaMes(mesAntes).toLowerCase()}; desde ${etiquetaMes(form.desde).toLowerCase()} paga ${formatoPrecio(leerPrecio(form.cuota) || 0) || "la cuota"} por mes.` : `Paga ${formatoPrecio(leerPrecio(form.cuota) || 0) || "la cuota"} por mes desde ${etiquetaMes(form.desde).toLowerCase()}. Cada cuota que le cobres le corre el vencimiento un mes.`}</p>
+            </div>
+          )}
+          {form.pago === "gratis" && <p className="text-xs text-teal-500">No paga nada y no vence. Cuando quieras cobrarle, pasalo a "Por mes".</p>}
+        </div>
+      )}
+      {form.pago === "torneo" && <p className="text-xs text-teal-500">Paga cada torneo que publica: los créditos se cargan desde la lista de clientes con "+ Crédito".</p>}
+
+      {form.tipo === "cuenta" && plan && (
+        <div className="rounded-lg p-2.5 text-sm" style={{ border: `1px solid ${BRAND.lime}55`, backgroundColor: `${BRAND.lime}0d` }}>
+          <p className="text-slate-200">{cuentaNombre || "La cuenta"} va a ver: <span className="text-lime-400">{ve.si.join(", ") || "nada"}</span>.{ve.no.length > 0 && <span className="text-teal-400"> No va a ver {ve.no.join(" ni ")}.</span>}</p>
+          {apagadas.length > 0 && <p className="text-xs text-amber-300 mt-1">{apagadas.join(" y ")} está{apagadas.length > 1 ? "n" : ""} apagada{apagadas.length > 1 ? "s" : ""} en Funciones: no lo va a ver hasta que la{apagadas.length > 1 ? "s" : ""} prendas.</p>}
+        </div>
+      )}
+
+      <button type="button" onClick={() => setMas(!mas)} className="text-xs text-teal-400 underline">{mas ? "Menos opciones" : "Más opciones (gracia, suspender, nota)"}</button>
+      {mas && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <label className="flex items-center gap-2 text-teal-300">Días de gracia al vencer <input inputMode="numeric" value={form.gracia} onChange={(e) => set("gracia", e.target.value)} className="w-16 px-2 py-1 rounded border text-sm" style={adminInput} /></label>
+            <label className="flex items-center gap-2 text-teal-300"><input type="checkbox" checked={form.suspendido} onChange={(e) => set("suspendido", e.target.checked)} /> Suspendido (deja de verse en la web)</label>
+          </div>
+          <input value={form.nota} onChange={(e) => set("nota", e.target.value)} maxLength={200} placeholder="Nota (opcional)" className={campo} style={adminInput} />
+        </div>
+      )}
       {error && <p className="text-red-400">{error}</p>}
       <div className="flex gap-3 items-center">
         <button type="button" disabled={busy} onClick={guardar} className="px-4 py-2 rounded font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{busy ? "Guardando…" : inicial ? "Guardar cambios" : "Agregar cliente"}</button>
@@ -16049,6 +16142,9 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
   const [form, setForm] = useState({ monto: "", medio: "transferencia", fecha: hoyArgentina(), concepto: "", clienteId: "" });
   const [busy, setBusy] = useState(false);
   const [borrando, setBorrando] = useState(null);
+  const [complejosApp, setComplejosApp] = useState([]); // filas de complejos (dueño y módulos)
+  const funciones = React.useContext(FuncionesContext);
+  const cuentas = organizers.filter((o) => o.role !== "creador");
 
   const opciones = {
     publicidad: ads.map((a) => ({ id: a.id, nombre: a.name })),
@@ -16068,6 +16164,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
       setClientes(cl); setMovs(mv); setError("");
       setPlanes((await supabaseTable("plataforma_planes?order=orden.asc,created_at.asc", { accessToken }).catch(() => [])) || []);
       setCreditos((await supabaseTable("plataforma_creditos?order=created_at.asc", { accessToken }).catch(() => [])) || []);
+      setComplejosApp((await supabaseTable("complejos?select=id,dueno_id,reservas_habilitadas,modulo_torneos,modulo_reservas,modulo_cantina", { accessToken }).catch(() => [])) || []);
     } catch { setError("No se pudo cargar la caja. Revisá la conexión."); }
   }, [mes, accessToken]);
   useEffect(() => { setMovs(null); load(); }, [load]);
@@ -16084,18 +16181,27 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
   const gastos = suma(delMes.filter((m) => m.tipo === "gasto"));
   const porCobrar = cuotas.reduce((s, q) => s + q.debe, 0);
 
-  const guardarCliente = async (body) => {
-    if (editando === "nuevo") await supabaseTable("plataforma_clientes", { method: "POST", body, accessToken, prefer: "return=minimal" });
-    else await supabaseTable(`plataforma_clientes?id=eq.${editando.id}`, { method: "PATCH", body, accessToken, prefer: "return=minimal" });
-    // Un complejo con plan: sus módulos quedan como dice el plan
+  const guardarCliente = async (body, { sedeId = null } = {}) => {
     const plan = planes.find((pl) => pl.id === body.plan_id);
     const modulos = plan && { modulo_torneos: plan.modulo_torneos, modulo_reservas: plan.modulo_reservas, modulo_cantina: plan.modulo_cantina };
+    // Sede que pasa a ser el complejo de la cuenta: se controla antes de guardar nada
+    const sede = sedeId ? complejosApp.find((x) => x.id === sedeId) : null;
+    if (sede && sede.dueno_id && sede.dueno_id !== body.ref_id) throw new Error("sede_ocupada");
+    if (editando === "nuevo") await supabaseTable("plataforma_clientes", { method: "POST", body, accessToken, prefer: "return=minimal" });
+    else await supabaseTable(`plataforma_clientes?id=eq.${editando.id}`, { method: "PATCH", body, accessToken, prefer: "return=minimal" });
+    if (sedeId && body.tipo === "organizador" && body.ref_id) {
+      const fila = { dueno_id: body.ref_id, reservas_habilitadas: true, ...(modulos || {}) };
+      if (sede) await supabaseTable(`complejos?id=eq.${encodeURIComponent(sedeId)}`, { method: "PATCH", body: fila, accessToken, prefer: "return=minimal" });
+      else await supabaseTable("complejos", { method: "POST", body: { id: sedeId, ...fila }, accessToken, prefer: "return=minimal" });
+    }
+    // Clientes viejos de tipo complejo: sus módulos quedan como dice el plan
     if (body.tipo === "complejo" && body.ref_id && plan) {
       await supabaseTable(`complejos?id=eq.${encodeURIComponent(body.ref_id)}`, { method: "PATCH", body: modulos, accessToken, prefer: "return=minimal" }).catch(() => {});
     }
-    // Un organizador con plan: lo mismo en los complejos de los que es dueño, salvo los que tienen un plan propio
+    // Una cuenta con plan: lo mismo en todos los complejos de los que es dueña (salvo los que todavía
+    // tienen un cliente viejo propio de tipo complejo con plan)
     if (body.tipo === "organizador" && body.ref_id && plan) {
-      const conPlanPropio = (clientes || []).filter((c) => c.tipo === "complejo" && c.ref_id && c.plan_id && c.activo !== false).map((c) => c.ref_id);
+      const conPlanPropio = (clientes || []).filter((c) => c.id !== editando?.id && c.tipo === "complejo" && c.ref_id && c.plan_id && c.activo !== false).map((c) => c.ref_id);
       const excluir = conPlanPropio.length ? `&id=not.in.(${conPlanPropio.map(encodeURIComponent).join(",")})` : "";
       await supabaseTable(`complejos?dueno_id=eq.${encodeURIComponent(body.ref_id)}${excluir}`, { method: "PATCH", body: modulos, accessToken, prefer: "return=minimal" }).catch(() => {});
     }
@@ -16161,6 +16267,23 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
       ))}
     </div>
   );
+  const formCobro = (q) => (
+    <div className="mt-3 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <input inputMode="numeric" value={form.monto} onChange={(e) => setForm({ ...form, monto: e.target.value })} aria-label="Monto" className="w-32 px-3 py-2 rounded-lg border text-base" style={adminInput} />
+        <input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} aria-label="Fecha de cobro" className="px-3 py-2 rounded-lg border text-base" style={adminInput} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {MEDIOS_COBRO.map(([m, l]) => (
+          <button key={m} type="button" onClick={() => setForm((f) => ({ ...f, medio: m }))} className={`px-3 py-1.5 rounded-lg border ${form.medio === m ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+        ))}
+      </div>
+      <div className="flex gap-3 items-center">
+        <button type="button" disabled={busy} onClick={() => cobrarCuota(q)} className="px-4 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Registrar cobro</button>
+        <button type="button" onClick={() => setCobrando(null)} className="text-teal-400">Cancelar</button>
+      </div>
+    </div>
+  );
   const tarjeta = (label, valor, color) => (
     <div className="rounded-xl p-3 text-center" style={{ border: `1px solid ${color}55`, backgroundColor: "rgba(8,18,24,0.7)" }}>
       <p className="text-[11px] uppercase text-teal-400">{label}</p>
@@ -16180,6 +16303,13 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
         <PlanesEditor planes={planes} clientes={clientes || []} accessToken={accessToken} onChanged={load} />
       ) : vista === "clientes" ? (
         <div className="space-y-3">
+          {clientes && movs && (
+            <div className="grid grid-cols-3 gap-2">
+              {tarjeta(`Entra en ${etiquetaMes(mes).toLowerCase()}`, cuotas.reduce((s, q) => s + Number(q.c.cuota_mensual), 0), BRAND.cyan)}
+              {tarjeta("Cobrado", cuotas.reduce((s, q) => s + Math.min(q.pagado, Number(q.c.cuota_mensual)), 0), BRAND.lime)}
+              {tarjeta("Falta cobrar", porCobrar, porCobrar > 0 ? "#f87171" : BRAND.lime)}
+            </div>
+          )}
           {clientes && clientes.length > 0 && (() => {
             const conteo = {};
             clientes.forEach((c) => { const e = estadoCliente(c, hoyArgentina()).estado; conteo[e] = (conteo[e] || 0) + 1; });
@@ -16213,7 +16343,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
             </div>
           )}
           {editando ? (
-            <ClienteForm inicial={editando === "nuevo" ? null : editando} opciones={opciones} clientes={clientes || []} planes={planes} onGuardar={guardarCliente} onCancelar={() => setEditando(null)} />
+            <ClienteForm inicial={editando === "nuevo" ? null : editando} opciones={opciones} clientes={clientes || []} planes={planes} cuentas={cuentas} complejos={complejosApp} venues={venues} funciones={funciones} onGuardar={guardarCliente} onCancelar={() => setEditando(null)} />
           ) : (
             <button type="button" onClick={() => setEditando("nuevo")} className="px-4 py-2 rounded font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>+ Agregar cliente</button>
           )}
@@ -16240,7 +16370,30 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
                         <a href={waLink(c.telefono, `Hola! Te escribimos de Smash Point: tu plan ${estadoCliente(c, hoyArgentina()).estado === "por_vencer" ? "está por vencer" : "está vencido"}. Cuando quieras te pasamos los datos para renovarlo. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="text-[11px] underline text-lime-400">Recordarle por WhatsApp</a>
                       )}
                     </div>
-                    <p className="text-xs text-teal-400">{c.cuota_mensual != null ? `${formatoPrecio(c.cuota_mensual)} por mes desde ${etiquetaMes(c.desde).toLowerCase()}` : "Sin cuota (cobros sueltos)"}{!c.activo && " · dado de baja"}{c.nota && ` · ${c.nota}`}</p>
+                    <p className="text-xs text-teal-400">{c.modo === "por_torneo" ? "Paga por torneo" : c.cuota_mensual != null ? (c.desde > mesHoy ? `Gratis hasta fin de ${etiquetaMes(sumarMeses(c.desde, -1)).toLowerCase()} · después ${formatoPrecio(c.cuota_mensual)} por mes` : `${formatoPrecio(c.cuota_mensual)} por mes desde ${etiquetaMes(c.desde).toLowerCase()}`) : "Gratis, sin cuota"}{!c.activo && " · dado de baja"}{c.nota && ` · ${c.nota}`}</p>
+                    {(c.tipo === "organizador" || c.tipo === "complejo") && (() => {
+                      const pl = planes.find((x) => x.id === c.plan_id);
+                      if (!pl) return <p className="text-xs text-amber-300 mt-1">Sin plan: ve lo que tenga marcado su complejo. Editalo y elegí un plan.</p>;
+                      const ve = seccionesDelPlan(pl);
+                      const cuenta = c.tipo === "organizador" ? cuentas.find((o) => o.id === c.ref_id) : null;
+                      const sinComplejo = c.tipo === "organizador" && planNecesitaComplejo(pl) && !complejosApp.some((x) => x.dueno_id === c.ref_id);
+                      return (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {c.tipo === "complejo" && <span className="text-[11px] text-amber-300 mr-1">Cliente viejo por complejo: al editarlo pasa a su cuenta ·</span>}
+                          {cuenta && <span className="text-[11px] text-teal-500 mr-1">cuenta {cuenta.name} ·</span>}
+                          {ve.si.map((s) => <span key={s} className="text-[11px] px-2 py-0.5 rounded-full border border-teal-800 text-slate-200">{s}</span>)}
+                          {ve.no.map((s) => <span key={s} className="text-[11px] px-2 py-0.5 rounded-full border border-teal-900 text-slate-500 line-through">{s}</span>)}
+                          {sinComplejo && <span className="text-[11px] text-amber-300 ml-1">· le falta el complejo: editalo y elegí la sede</span>}
+                        </div>
+                      );
+                    })()}
+                    {(() => {
+                      const q = cuotas.find((x) => x.c.id === c.id);
+                      if (!q || q.debe <= 0) return null;
+                      return cobrando === c.id ? formCobro(q) : (
+                        <button type="button" onClick={() => abrirCuota(q)} className="mt-2 px-3 py-1.5 rounded-lg font-semibold text-xs" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar {etiquetaMes(mes).toLowerCase()} {formatoPrecio(q.debe)}</button>
+                      );
+                    })()}
                   </div>
                   <button type="button" onClick={() => run(() => supabaseTable(`plataforma_clientes?id=eq.${c.id}`, { method: "PATCH", body: { activo: !c.activo }, accessToken, prefer: "return=minimal" }))} className="text-xs text-teal-300 underline">{c.activo ? "Dar de baja" : "Reactivar"}</button>
                   <button type="button" onClick={() => setEditando(c)} className="text-xs text-lime-400">Editar</button>
