@@ -328,8 +328,8 @@ const RESERVA_ERRORES = {
   "23514": "Revisá los datos: hay alguno inválido.",
   "42501": "No tenés permiso para hacer eso.",
   turno_cobrado: "Ese turno ya está cobrado: solo el dueño puede sacarle el cobro, cambiarle el precio, cancelarlo o borrarlo.",
-  plan_vencido: "El plan está vencido: quedó en solo lectura. Escribinos a smashpoint.arg@gmail.com para renovarlo.",
-  tope_empleados: "Llegaste al tope de empleados de tu plan. Para sumar más, escribinos a smashpoint.arg@gmail.com.",
+  plan_vencido: "El plan está vencido: quedó en solo lectura. Escribinos a klubikapp@gmail.com para renovarlo.",
+  tope_empleados: "Llegaste al tope de empleados de tu plan. Para sumar más, escribinos a klubikapp@gmail.com.",
   funcion_apagada: "Esta función todavía no está habilitada.",
   falta_nombre: "Poné el nombre de quien reserva.",
   telefono_invalido: "Revisá el WhatsApp: número de Argentina con característica.",
@@ -5865,7 +5865,7 @@ function ChevronCircle({ color }) {
 
 // Menú público: Inicio, todos los torneos, complejos, entrenamientos y las secciones para organizadores y complejos de la portada
 const PUBLIC_NAV = [["inicio", "Inicio"], ["todos", "Explorar"], ["canchas", "Complejos"], ["profes", "Entrenamientos"], ["para-organizadores", "Para organizadores"], ["para-complejos", "Para complejos"]];
-const CONTACT_EMAIL = "smashpoint.arg@gmail.com";
+const CONTACT_EMAIL = "klubikapp@gmail.com";
 
 /* Política de privacidad (se llega con #privacidad en la dirección). Ley 25.326 de Protección de
    los Datos Personales. Si cambia qué datos se guardan o con quién se comparten, actualizarla. */
@@ -11411,7 +11411,7 @@ function InicioPanel({ organizer, colaborador, permisos, complejosReservas, comp
    vencimiento arriba del panel. Al dueño también le avisa de la prueba gratis; al empleado, solo lo que
    le cambia el trabajo (en gracia, vencido, suspendido). */
 const PLAN_BLOQUEA = ["vencido", "suspendido"];
-const CONTACTO_PLAN = "smashpoint.arg@gmail.com";
+const CONTACTO_PLAN = "klubikapp@gmail.com";
 
 function PlanAviso({ filas = [], colaborador = false }) {
   const avisos = filas.map((f) => {
@@ -20422,7 +20422,7 @@ function AdminTournament({ enPanel = false, tournament, update: save, onBack, in
               <Toggle
                 checked={esPublico(tournament)}
                 onChange={(v) => {
-                  if (v && creditos && !creditos.pagado && creditos.disponibles === 0) { setAvisoPublico("No te quedan torneos para publicar. Escribinos a smashpoint.arg@gmail.com para sumar uno."); return; }
+                  if (v && creditos && !creditos.pagado && creditos.disponibles === 0) { setAvisoPublico("No te quedan torneos para publicar. Escribinos a klubikapp@gmail.com para sumar uno."); return; }
                   setAvisoPublico("");
                   update({ ...tournament, publico: v });
                   if (v && creditos && !creditos.pagado) setTimeout(recargarPlan, 2500); // el crédito se descuenta al guardar
@@ -20643,7 +20643,7 @@ function useTournamentSaver(session, setTournaments, setSaveNotice) {
           if (changes && err.pgCode === "PGRST202") { partidosEnabled.current = false; pending.current[id] = pending.current[id] || mine; continue; }
           if (err.pgCode === "PGRST202") { await saveWholeList().catch(() => {}); continue; }
           pending.current[id] = pending.current[id] || mine; // se reintenta con el próximo cambio
-          setSaveNotice(err.code === "sin_creditos" ? "No te quedan torneos para publicar. Escribinos a smashpoint.arg@gmail.com para sumar uno." : err.code === "plan_vencido" ? "Tu plan está vencido: no se pueden crear torneos nuevos. Escribinos a smashpoint.arg@gmail.com para renovarlo." : err.code === "no_autorizado" ? "No tenés permiso para guardar este torneo." : "No se pudo guardar el último cambio. Revisá la conexión: se vuelve a intentar con el próximo cambio.");
+          setSaveNotice(err.code === "sin_creditos" ? "No te quedan torneos para publicar. Escribinos a klubikapp@gmail.com para sumar uno." : err.code === "plan_vencido" ? "Tu plan está vencido: no se pueden crear torneos nuevos. Escribinos a klubikapp@gmail.com para renovarlo." : err.code === "no_autorizado" ? "No tenés permiso para guardar este torneo." : "No se pudo guardar el último cambio. Revisá la conexión: se vuelve a intentar con el próximo cambio.");
           return;
         }
         if (changes && res?.estado === "ok") {
