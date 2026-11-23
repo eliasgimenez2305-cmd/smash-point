@@ -91,3 +91,30 @@ test("porcentaje con coma decimal: 12,5% es 12,5, no 125", () => {
   assert.equal(leerPorcentaje(""), 0);
   assert.equal(ajusteDe(10000, { modo: "%", valor: leerPorcentaje("12,5") }), -1250);
 });
+
+import { estadoFilaStock, planillaProductos } from "./mostrador.js";
+
+test("estadoFilaStock: cocina, negativo, sin, poco y normal", () => {
+  assert.equal(estadoFilaStock({ stock: null }), "cocina");
+  assert.equal(estadoFilaStock({ stock: -3 }), "negativo");
+  assert.equal(estadoFilaStock({ stock: 0 }), "sin");
+  assert.equal(estadoFilaStock({ stock: 3 }), "poco");
+  assert.equal(estadoFilaStock({ stock: 5, aviso_stock: 5 }), "poco");
+  assert.equal(estadoFilaStock({ stock: 10 }), "normal");
+});
+
+test("planillaProductos: busca por nombre o código y ordena con los vacíos al final", () => {
+  const ps = [
+    { id: "a", nombre: "Agua 500", codigo: "779001", precio: 1800, stock: 38 },
+    { id: "b", nombre: "Papas fritas", precio: 10000, stock: null },
+    { id: "c", nombre: "Grip", codigo: "12", precio: 5000, stock: -2 },
+    { id: "d", nombre: "Remera", precio: 35000, stock: 4, producto_talles: [{ talle: "M", stock: 4, codigo: "REM-M", orden: 0 }] },
+  ];
+  assert.deepEqual(planillaProductos(ps).map((p) => p.id), ["a", "c", "b", "d"]);
+  assert.deepEqual(planillaProductos(ps, { col: "stock" }).map((p) => p.id), ["c", "d", "a", "b"]);
+  assert.deepEqual(planillaProductos(ps, { col: "stock", asc: false }).map((p) => p.id), ["a", "d", "c", "b"]);
+  assert.deepEqual(planillaProductos(ps, { col: "codigo" }).map((p) => p.id), ["c", "a", "b", "d"]);
+  assert.deepEqual(planillaProductos(ps, { buscar: "7790" }).map((p) => p.id), ["a"]);
+  assert.deepEqual(planillaProductos(ps, { buscar: "rem-m" }).map((p) => p.id), ["d"]);
+  assert.deepEqual(planillaProductos(ps, { col: "ganancia", costos: { a: 900, c: 4000 }, asc: false }).map((p) => p.id), ["a", "c", "b", "d"]);
+});

@@ -23,7 +23,7 @@ import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
 import { TIPOS_MOVIMIENTO, ORIGENES_LIBRO, aCentavos, centavosATexto, resumenLibro, barrasPorCategoria, signoMovimiento, filtrarMovimientos, separarPagos } from "./caja.js";
-import { RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, TALLES_SUGERIDOS } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, TALLES_SUGERIDOS } from "./mostrador.js";
 import { PASO, DURACIONES, etiquetaHora, horarioCancha, duracionesOfrecidas, precioDe, iniciosPosibles, sumarDias, instante, minutoEnGrilla, hoyArgentina, etiquetaFecha, ocupacion, motivoNoEntra, filasAgenda, fechasSemanales, leerPrecio, formatoPrecio, iniciosLibres, horariosConLibres, franjaDe, FRANJAS, precioDesde, rangoPeriodo, fechaArgentina, sumarMeses, etiquetaMes, agruparSeries, canchaDelDia } from "./reservas.js";
 
 /* ---------- Utilidades de datos ---------- */
@@ -19558,6 +19558,76 @@ function CategoriasEditor({ complejoId, accessToken, rubrosTabla, productos, onC
   );
 }
 
+/* Vista "Planilla" de Productos y stock (en la compu): una tabla densa que se ordena tocando la
+   columna y se recorre con las flechas (Enter abre Editar). Stock negativo o en cero en rojo,
+   en el mínimo en amarillo. Reponer va en la misma fila (los productos con talles, desde Editar). */
+const COLUMNAS_PLANILLA = [["codigo", "Código", ""], ["nombre", "Producto", ""], ["rubro", "Categoría", ""], ["precio", "Precio", "text-right"], ["costo", "Costo", "text-right"], ["ganancia", "Gana", "text-right"], ["stock", "Stock", "text-right"]];
+const COLOR_STOCK = { negativo: "#f87171", sin: "#f87171", poco: "#fbbf24", normal: "#e2e8f0", cocina: "#64748b" };
+function PlanillaProductos({ filas, costos, esDueno, busy, orden, onOrden, reponer, onReponer, onSumar, onEditar }) {
+  const [sel, setSel] = useState(0);
+  const tablaRef = useRef(null);
+  const columnas = COLUMNAS_PLANILLA.filter(([k]) => esDueno || (k !== "costo" && k !== "ganancia"));
+  useEffect(() => { setSel((s) => Math.min(s, Math.max(0, filas.length - 1))); }, [filas.length]);
+  useEffect(() => { tablaRef.current?.querySelector(`[data-fila="${sel}"]`)?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  const tecla = (e) => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(filas.length - 1, s + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
+    else if (e.key === "Enter" && esDueno && filas[sel]) { e.preventDefault(); onEditar(filas[sel]); }
+  };
+  const ordenar = (k) => onOrden(orden.col === k ? { col: k, asc: !orden.asc } : { col: k, asc: true });
+  const gana = (p) => (costos[p.id] == null || !(Number(p.precio) > 0) ? null : Math.round(((Number(p.precio) - costos[p.id]) / Number(p.precio)) * 100));
+  return (
+    <div ref={tablaRef} tabIndex={0} onKeyDown={tecla} className="rounded-xl border border-teal-800 overflow-auto max-h-[70vh] outline-none focus:border-teal-500" aria-label="Planilla de productos: flechas para moverse, Enter para editar">
+      <table className="w-full text-sm">
+        <thead className="sticky top-0 z-10" style={{ backgroundColor: "#0d1b22" }}>
+          <tr className="text-left text-[11px] uppercase tracking-wider text-slate-300">
+            {columnas.map(([k, l, al]) => (
+              <th key={k} className={`px-3 py-2 font-semibold ${al}`} aria-sort={orden.col === k ? (orden.asc ? "ascending" : "descending") : "none"}>
+                <button type="button" onClick={() => ordenar(k)} className={`uppercase tracking-wider hover:text-lime-400 ${orden.col === k ? "text-lime-400" : ""}`}>{l}{orden.col === k ? (orden.asc ? " ▲" : " ▼") : ""}</button>
+              </th>
+            ))}
+            <th className="px-3 py-2 font-semibold">Reponer</th>
+            {esDueno && <th className="px-3 py-2" />}
+          </tr>
+        </thead>
+        <tbody>
+          {filas.map((p, i) => {
+            const est = estadoFilaStock(p);
+            const talles = tallesDe(p);
+            const g = gana(p);
+            return (
+              <tr key={p.id} data-fila={i} onClick={() => setSel(i)} onDoubleClick={() => esDueno && onEditar(p)}
+                className={`border-t border-teal-900/70 cursor-default ${p.activo ? "" : "opacity-50"}`}
+                style={i === sel ? { backgroundColor: `${BRAND.lime}1f` } : est === "negativo" ? { backgroundColor: "#f8717114" } : undefined}>
+                <td className="px-3 py-1.5 tabular-nums text-teal-500 whitespace-nowrap">{p.codigo || (talles.some((t) => t.codigo) ? "por talle" : "—")}</td>
+                <td className="px-3 py-1.5 text-slate-100">{p.nombre}{!p.activo && <span className="text-xs text-teal-500"> · no está a la venta</span>}{talles.length > 0 && <span className="block text-xs text-slate-400">{talles.map((t) => `${t.talle} ${t.stock}`).join(" · ")}</span>}</td>
+                <td className="px-3 py-1.5 text-teal-300">{p.rubro || "—"}</td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-slate-100">{formatoPrecio(p.precio) || "$0"}</td>
+                {esDueno && <td className="px-3 py-1.5 text-right tabular-nums text-teal-300">{costos[p.id] != null ? formatoPrecio(costos[p.id]) || "$0" : "—"}</td>}
+                {esDueno && <td className={`px-3 py-1.5 text-right tabular-nums ${g == null ? "text-teal-700" : g < 0 ? "text-red-300" : "text-lime-400"}`}>{g == null ? "—" : `${g}%`}</td>}
+                <td className="px-3 py-1.5 text-right tabular-nums font-semibold whitespace-nowrap" style={{ color: COLOR_STOCK[est] }}>
+                  {est === "cocina" ? "Cocina" : p.stock}{est === "negativo" && <span className="block text-[11px] font-normal">negativo</span>}{est === "sin" && <span className="block text-[11px] font-normal">sin stock</span>}
+                </td>
+                <td className="px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
+                  {p.stock == null ? null : talles.length > 0 ? <span className="text-xs text-slate-500">desde Editar o la lista</span> : (
+                    <span className="flex items-center gap-1">
+                      <input inputMode="numeric" value={reponer[p.id] || ""} onChange={(e) => onReponer(p.id, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && reponer[p.id]) onSumar(p); }} placeholder="+ cant." aria-label={`Reponer ${p.nombre}`} className="w-16 px-2 py-1 rounded border text-sm" style={adminInput} />
+                      <button type="button" disabled={busy || !reponer[p.id]} onClick={() => onSumar(p)} className="text-xs text-lime-400 disabled:opacity-30">Sumar</button>
+                    </span>
+                  )}
+                </td>
+                {esDueno && <td className="px-3 py-1.5 text-right"><button type="button" onClick={(e) => { e.stopPropagation(); onEditar(p); }} className="text-xs text-teal-300 underline">Editar</button></td>}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {filas.length === 0 && <p className="px-3 py-3 text-teal-400">Ningún producto coincide.</p>}
+    </div>
+  );
+}
+
 function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChanged }) {
   const [editando, setEditando] = useState(null); // "nuevo" | producto
   const [form, setForm] = useState(null);
@@ -19568,6 +19638,14 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
   const [rubro, setRubro] = useState("");
   const [rubrosTabla, setRubrosTabla] = useState([]);
   const [categorias, setCategorias] = useState(false); // editor de categorías abierto
+  // Vista: "planilla" (tabla, en la compu) o "lista". Se recuerda en este navegador.
+  const [vista, setVistaEstado] = useState(() => { try { return localStorage.getItem("sp:vistaProductos") || (window.innerWidth >= 1024 ? "planilla" : "lista"); } catch { return "lista"; } });
+  const setVista = (v) => { setVistaEstado(v); try { localStorage.setItem("sp:vistaProductos", v); } catch { /* sin almacenamiento */ } };
+  const [esCompu, setEsCompu] = useState(() => window.innerWidth >= 768);
+  useEffect(() => { const f = () => setEsCompu(window.innerWidth >= 768); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  const [buscarProd, setBuscarProd] = useState("");
+  const [soloBajo, setSoloBajo] = useState(false);
+  const [orden, setOrden] = useState({ col: "nombre", asc: true });
   // Costos: los ve y los carga solo el dueño (tabla aparte, ver 20261024_mostrador.sql)
   const [costos, setCostos] = useState({}); // productoId -> costo
   const loadCostos = useCallback(async () => {
@@ -19668,7 +19746,13 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
     const g = Number(p.precio) - c;
     return `costo ${formatoPrecio(c)} · gana ${conSigno(g)}${Number(p.precio) > 0 ? ` (${Math.round((g / Number(p.precio)) * 100)}%)` : ""}`;
   };
-  const visibles = productos.filter((p) => !rubro || p.rubro === rubro);
+  const conProblema = (p) => p.stock != null && ["negativo", "sin", "poco"].includes(estadoFilaStock(p));
+  const filtrados = productos.filter((p) => (!rubro || p.rubro === rubro) && (!soloBajo || conProblema(p)));
+  const visibles = buscarProd.trim() ? planillaProductos(filtrados, { buscar: buscarProd }) : filtrados;
+  const enPlanilla = esCompu && vista === "planilla";
+  const filasPlanilla = enPlanilla ? planillaProductos(filtrados, { buscar: buscarProd, col: orden.col, asc: orden.asc, costos }) : [];
+  const negativos = productos.filter((p) => p.stock != null && Number(p.stock) < 0).length;
+  const bajos = productos.filter((p) => p.activo && conProblema(p)).length;
   const campo = "px-3 py-2 rounded-lg border text-base min-w-0";
 
   return (
@@ -19750,6 +19834,19 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
           </div>
         </div>
       )}
+      {productos.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} placeholder="Buscar por nombre o código" aria-label="Buscar producto" className="flex-1 min-w-[12rem] px-3 py-2 rounded-lg border text-base" style={adminInput} />
+          {bajos > 0 && <button type="button" onClick={() => setSoloBajo(!soloBajo)} className={`px-3 py-1.5 rounded-full border text-sm ${soloBajo ? "border-amber-300 text-amber-300" : "border-teal-800 text-amber-200"}`}>{soloBajo ? "✓ " : ""}Stock bajo o sin stock ({bajos}){negativos > 0 ? ` · ${negativos} en negativo` : ""}</button>}
+          {esCompu && (
+            <div className="flex rounded-lg border border-teal-800 p-0.5" role="radiogroup" aria-label="Vista">
+              {[["planilla", "Planilla"], ["lista", "Lista"]].map(([k, l]) => (
+                <button key={k} type="button" role="radio" aria-checked={vista === k} onClick={() => setVista(k)} className="px-3 py-1 rounded-md text-sm" style={vista === k ? { backgroundColor: `${BRAND.lime}1f`, color: BRAND.lime } : { color: "#cbd5e1" }}>{l}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {rubros.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {[["", "Todos"], ...rubros.map((r) => [r, r])].map(([k, l]) => (
@@ -19757,7 +19854,13 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
           ))}
         </div>
       )}
-      {productos.length === 0 ? <p className="text-teal-400">Todavía no hay productos.</p> : (
+      {productos.length === 0 ? <p className="text-teal-400">Todavía no hay productos.</p> : enPlanilla ? (
+        <>
+          <PlanillaProductos filas={filasPlanilla} costos={costos} esDueno={esDueno} busy={busy} orden={orden} onOrden={setOrden}
+            reponer={reponer} onReponer={(id, v) => setReponer((x) => ({ ...x, [id]: v }))} onSumar={sumarStock} onEditar={(p) => { abrir(p); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+          <p className="text-xs text-slate-500">{filasPlanilla.length} producto{filasPlanilla.length === 1 ? "" : "s"} · tocá una columna para ordenar · flechas ↑ ↓ para moverte{esDueno ? " · Enter o doble clic para editar" : ""}</p>
+        </>
+      ) : (
         <ul className="divide-y divide-teal-900/60 rounded-lg border border-teal-900">
           {visibles.map((p) => {
             const talles = tallesDe(p);

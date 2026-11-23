@@ -109,3 +109,39 @@ export function buscarPorCodigo(productos, codigo) {
 
 /* Talles sugeridos para indumentaria */
 export const TALLES_SUGERIDOS = ["S", "M", "L", "XL"];
+
+/* ---------- Planilla de productos (vista tabla de Productos y stock) ---------- */
+
+/* Cómo está el stock de un producto para pintar su fila: "cocina" (no controla), "negativo",
+   "sin" (0), "poco" (en el mínimo o menos) o "normal" */
+export function estadoFilaStock(p) {
+  if (p.stock == null) return "cocina";
+  const s = Number(p.stock);
+  if (s < 0) return "negativo";
+  if (s === 0) return "sin";
+  return s <= minimoStock(p) ? "poco" : "normal";
+}
+
+/* Filtra por texto (nombre o código, también el de los talles) y ordena por una columna.
+   col: codigo | nombre | rubro | precio | costo | ganancia | stock. costos: productoId -> costo.
+   Los vacíos (sin código, sin costo, Cocina) van siempre al final. */
+export function planillaProductos(productos, { buscar = "", col = "nombre", asc = true, costos = {} } = {}) {
+  const texto = String(buscar).trim().toLowerCase();
+  const filas = productos.filter((p) => !texto
+    || String(p.nombre || "").toLowerCase().includes(texto)
+    || String(p.codigo || "").toLowerCase().includes(texto)
+    || tallesDe(p).some((t) => String(t.codigo || "").toLowerCase().includes(texto)));
+  const valor = (p) => {
+    if (col === "precio") return Number(p.precio);
+    if (col === "stock") return p.stock == null ? null : Number(p.stock);
+    if (col === "costo") return costos[p.id] == null ? null : Number(costos[p.id]);
+    if (col === "ganancia") return costos[p.id] == null || !(Number(p.precio) > 0) ? null : (Number(p.precio) - costos[p.id]) / Number(p.precio);
+    const v = col === "codigo" ? p.codigo : col === "rubro" ? p.rubro : p.nombre;
+    return v ? String(v).toLowerCase() : null;
+  };
+  return filas.map((p) => ({ p, v: valor(p) })).sort((a, b) => {
+    if (a.v == null || b.v == null) return a.v == null && b.v == null ? String(a.p.nombre).localeCompare(String(b.p.nombre), "es") : a.v == null ? 1 : -1;
+    const c = typeof a.v === "string" ? a.v.localeCompare(b.v, "es", { numeric: true }) : a.v - b.v;
+    return (asc ? c : -c) || String(a.p.nombre).localeCompare(String(b.p.nombre), "es");
+  }).map((x) => x.p);
+}
