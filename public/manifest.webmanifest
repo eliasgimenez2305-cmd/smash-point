@@ -1,6 +1,6 @@
 {
-  "name": "Smash Point",
-  "short_name": "Smash Point",
+  "name": "KlubikApp",
+  "short_name": "KlubikApp",
   "description": "Torneos, reservas de canchas y avisos de pádel en Gualeguaychú",
   "lang": "es-AR",
   "start_url": "/",

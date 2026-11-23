@@ -1,4 +1,4 @@
-/* Planes de Smash Point: estado de cada cliente (organizador, complejo, publicidad…) según su modo,
+/* Planes de KlubikApp: estado de cada cliente (organizador, complejo, publicidad…) según su modo,
    su vencimiento y lo que pagó. Ver supabase/migrations/20261033_planes.sql.
 
    cliente: { activo, suspendido, modo: "prueba" | "bonificado" | "pago", vence: "AAAA-MM-DD" | null,

@@ -2549,7 +2549,7 @@ function useBrandFonts() {
     const link = document.createElement("link");
     link.id = "sp-fonts";
     link.rel = "stylesheet";
-    link.href = "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Work+Sans:wght@400;500;600;700&display=swap";
+    link.href = "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Montserrat:wght@800&family=Work+Sans:wght@400;500;600;700&display=swap";
     document.head.appendChild(link);
   }, []);
 }
@@ -2557,7 +2557,8 @@ function useBrandFonts() {
 const F = { display: { fontFamily: "'Archivo Black', sans-serif" }, body: { fontFamily: "'Work Sans', sans-serif" } };
 
 /* Colores de marca, tomados del logo */
-const BRAND = { bgStart: "#14181f", bgEnd: "#1b2027", lime: "#9fe022", limeText: "#14181f", ink: "#f2f5f8", cyan: "#22d3ee", logoLime: "#c1ef26" };
+const BRAND = { bgStart: "#14181f", bgEnd: "#1b2027", lime: "#9fe022", limeText: "#14181f", ink: "#f2f5f8", cyan: "#22d3ee", logoLime: "#aaf203" };
+const NOMBRE_APP = "KlubikApp";
 
 /* Fondo general: azul petróleo muy oscuro con un brillo suave arriba */
 const APP_BACKGROUND = "radial-gradient(120% 60% at 50% 0%, #0f2f3a 0%, #0b1c24 45%, #081218 100%)";
@@ -2581,17 +2582,22 @@ const COURT_FALLBACK_BACKGROUND = [
 
 /* ---------- Componentes chicos ---------- */
 
-/* Logo: la "S" con el trazo de la pelota (imagen con fondo transparente), del alto indicado. Con
-   withWordmark suma "SMASH POINT / EVENTOS DE PADEL" escrito como texto, para que se vea nítido
-   en cualquier tamaño. */
+/* Nombre escrito como en el logo: "Klubik" en blanco y "App" en verde, en texto para que se vea
+   nítido en cualquier tamaño */
+function Marca({ className = "" }) {
+  return <span className={`whitespace-nowrap ${className}`} style={{ fontFamily: "'Montserrat', 'Work Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.01em" }}><span style={{ color: "#ffffff" }}>Klubik</span><span style={{ color: BRAND.logoLime }}>App</span></span>;
+}
+
+/* Logo: la "K" con la raqueta (imagen con fondo transparente), del alto indicado. Con withWordmark
+   suma el nombre abajo. */
 function Logo({ size = 40, withWordmark = false }) {
-  const mark = <img src={logoMarkUrl} alt="Smash Point" style={{ height: size, width: "auto" }} className="shrink-0" />;
+  const mark = <img src={logoMarkUrl} alt={NOMBRE_APP} style={{ height: size, width: "auto" }} className="shrink-0" />;
   if (!withWordmark) return mark;
   return (
     <div className="flex flex-col items-center">
       {mark}
-      <span className="mt-2 text-2xl" style={{ ...F.display, color: BRAND.logoLime, letterSpacing: "1px" }}>SMASH POINT</span>
-      <span className="text-[11px]" style={{ ...F.body, color: BRAND.logoLime, letterSpacing: "4px" }}>EVENTOS DE PADEL</span>
+      <Marca className="mt-2 text-3xl" />
+      <span className="mt-1 text-[11px]" style={{ ...F.body, color: BRAND.logoLime, letterSpacing: "4px" }}>TORNEOS · RESERVAS · CANTINA</span>
     </div>
   );
 }
@@ -2924,7 +2930,7 @@ function RegistrationSheet({ tournament, organizer, onClose, jugadorApi = null }
             <button type="submit" disabled={!ready || sending} className="w-full py-3.5 rounded-full font-semibold text-base disabled:opacity-40" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
               {sending ? "Enviando…" : "Enviar inscripción"}
             </button>
-            <p className="text-[11px] text-teal-600 text-center">{individual ? "Tu teléfono solo lo ven" : "Sus teléfonos solo los ven"} el organizador del torneo y Smash Point, para avisar{individual ? "te" : "les"} de {individual ? "tus" : "sus"} partidos.</p>
+            <p className="text-[11px] text-teal-600 text-center">{individual ? "Tu teléfono solo lo ven" : "Sus teléfonos solo los ven"} el organizador del torneo y KlubikApp, para avisar{individual ? "te" : "les"} de {individual ? "tus" : "sus"} partidos.</p>
           </form>
         )}
       </div>
@@ -5872,10 +5878,10 @@ function PrivacidadView({ onBack }) {
       <h1 className="text-xl sm:text-2xl uppercase mb-1" style={{ ...F.display, color: BRAND.ink }}>Política de privacidad</h1>
       <p className="text-xs text-teal-500 mb-4">Última actualización: {PRIVACIDAD_FECHA}</p>
 
-      <p>En Smash Point cuidamos tus datos personales. Acá te contamos qué datos guardamos, para qué los usamos, con quién los compartimos y cómo podés consultarlos, corregirlos o pedir que los borremos, según la Ley 25.326 de Protección de los Datos Personales.</p>
+      <p>En KlubikApp cuidamos tus datos personales. Acá te contamos qué datos guardamos, para qué los usamos, con quién los compartimos y cómo podés consultarlos, corregirlos o pedir que los borremos, según la Ley 25.326 de Protección de los Datos Personales.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Quién es responsable</h2>
-      <p>Smash Point (Gualeguaychú, Entre Ríos, Argentina). Para cualquier consulta sobre tus datos escribinos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-lime-400 underline">{CONTACT_EMAIL}</a>.</p>
+      <p>KlubikApp (Gualeguaychú, Entre Ríos, Argentina). Para cualquier consulta sobre tus datos escribinos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-lime-400 underline">{CONTACT_EMAIL}</a>.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Qué datos guardamos</h2>
       <ul className="list-disc pl-5 space-y-1">
@@ -5902,7 +5908,7 @@ function PrivacidadView({ onBack }) {
       </ul>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Cuánto tiempo los guardamos</h2>
-      <p>Mientras uses Smash Point. Las reservas y los resultados de torneos pueden quedar como historial (por ejemplo, para los rankings). Si pedís que borremos tu cuenta, borramos tus datos personales; en los torneos ya jugados puede quedar tu nombre como parte del resultado.</p>
+      <p>Mientras uses KlubikApp. Las reservas y los resultados de torneos pueden quedar como historial (por ejemplo, para los rankings). Si pedís que borremos tu cuenta, borramos tus datos personales; en los torneos ya jugados puede quedar tu nombre como parte del resultado.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Tus derechos</h2>
       <p>Podés pedir gratis acceso a tus datos, corregirlos o que los borremos, escribiéndonos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-lime-400 underline">{CONTACT_EMAIL}</a>. Tu nombre, WhatsApp y fecha de nacimiento también los podés corregir vos desde "Mis reservas" → "Mis datos". Respondemos dentro de los plazos de la ley (10 días corridos para el acceso y 5 días hábiles para corregir o borrar).</p>
@@ -5910,7 +5916,7 @@ function PrivacidadView({ onBack }) {
       <p className="mt-2">La Agencia de Acceso a la Información Pública, como órgano de control de la Ley 25.326, tiene la atribución de atender las denuncias y reclamos de quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes sobre protección de datos personales.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Menores de edad</h2>
-      <p>Si sos menor de edad, usá Smash Point con el permiso de tu madre, padre o tutor.</p>
+      <p>Si sos menor de edad, usá KlubikApp con el permiso de tu madre, padre o tutor.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Seguridad</h2>
       <p>Tus datos se guardan con acceso restringido: cada persona ve solo lo que le corresponde (por ejemplo, un complejo no ve las reservas de otro). Entrás con tu mail y una contraseña que elegís vos; la contraseña se guarda cifrada y nadie la puede ver, ni nosotros.</p>
@@ -5939,7 +5945,7 @@ function ContactFooter({ onGoLogin, conCuentas = true, onNav = null }) {
       </div>
       <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
         <div className="col-span-2 sm:col-span-1">
-          <p className="flex items-center gap-2"><Logo size={26} /><span style={{ ...F.display, color: BRAND.logoLime }}>SMASH POINT</span></p>
+          <p className="flex items-center gap-2"><Logo size={26} /><Marca className="text-lg" /></p>
           <p className="mt-1 text-slate-500">Pádel en vivo.</p>
         </div>
         {onNav && (
@@ -5991,7 +5997,7 @@ function useInstalarApp() {
   return { modo, instalar };
 }
 
-/* Los dos pasos para agregar Smash Point al inicio del iPhone */
+/* Los dos pasos para agregar KlubikApp al inicio del iPhone */
 function PasosIphone() {
   const paso = (n, icono, texto) => (
     <p className="flex items-center gap-2.5"><span className="font-bold w-4" style={{ color: BRAND.lime }}>{n}</span><span style={{ color: BRAND.lime }}><IconoLanding nombre={icono} size={20} /></span><span>{texto}</span></p>
@@ -6028,11 +6034,11 @@ function InstalarAppAvisos() {
   const abajo = { paddingBottom: "max(1rem, env(safe-area-inset-bottom))" };
   if (pasos) {
     return (
-      <div role="dialog" aria-label="Instalá Smash Point en tu iPhone" className="fixed inset-0 z-[70] flex items-end sm:items-center px-4 pt-4" style={{ ...abajo, backgroundColor: "rgba(0,0,0,0.55)" }} onClick={() => setPasos(false)}>
+      <div role="dialog" aria-label="Instalá KlubikApp en tu iPhone" className="fixed inset-0 z-[70] flex items-end sm:items-center px-4 pt-4" style={{ ...abajo, backgroundColor: "rgba(0,0,0,0.55)" }} onClick={() => setPasos(false)}>
         <div className={`${caja} w-full`} style={{ ...F.body, ...estiloCaja }} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center gap-3">
             <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
-            <p className="font-semibold text-slate-100 flex-1">Instalá Smash Point en tu iPhone</p>
+            <p className="font-semibold text-slate-100 flex-1">Instalá KlubikApp en tu iPhone</p>
           </div>
           <PasosIphone />
           <p className="mt-3 text-xs text-slate-400">Queda un ícono en tu pantalla de inicio y abre como una app.</p>
@@ -6045,12 +6051,12 @@ function InstalarAppAvisos() {
   }
   if (modo !== "pedido" || !movil || !cartel) return null;
   return (
-    <div role="dialog" aria-label="Instalá Smash Point" className="fixed inset-x-0 bottom-0 z-[60] px-4" style={abajo}>
+    <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4" style={abajo}>
       <div className={caja} style={{ ...F.body, ...estiloCaja }}>
         <div className="flex items-center gap-3">
           <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="font-semibold text-slate-100">Tené Smash Point a mano</p>
+            <p className="font-semibold text-slate-100">Tené KlubikApp a mano</p>
             <p className="text-xs text-slate-400">Instalala en tu celular: abre como una app.</p>
           </div>
         </div>
@@ -6079,7 +6085,7 @@ function SiteHeader({ actual, onNav, cuenta, campanita = null }) {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-4">
         <button type="button" onClick={() => onNav("inicio")} className="flex items-center gap-2 shrink-0" aria-label="Inicio">
           <Logo size={32} />
-          <span className="leading-none text-base sm:text-lg whitespace-nowrap" style={{ ...F.display, color: BRAND.logoLime }}>SMASH POINT</span>
+          <Marca className="leading-none text-lg sm:text-xl" />
         </button>
         <nav className="hidden lg:flex items-center gap-5 flex-1 min-w-0" aria-label="Secciones">{PUBLIC_NAV.map(([k, l]) => item(k, l, false))}</nav>
         <div className="ml-auto flex items-center gap-1.5 shrink-0">
@@ -7224,7 +7230,7 @@ function ReclamarPerfil({ jugadorApi, onListo }) {
           </div>
         </div>
       )}
-      <p className="text-xs text-teal-500">Tu teléfono solo lo ven los organizadores de tus torneos, los complejos donde reservás y Smash Point. <a href="#privacidad" target="_blank" rel="noopener noreferrer" className="underline text-teal-300">Política de privacidad</a></p>
+      <p className="text-xs text-teal-500">Tu teléfono solo lo ven los organizadores de tus torneos, los complejos donde reservás y KlubikApp. <a href="#privacidad" target="_blank" rel="noopener noreferrer" className="underline text-teal-300">Política de privacidad</a></p>
       {error && <p className="text-red-400">{error}</p>}
       <button type="button" disabled={busy || !elegido} onClick={guardar} className="w-full px-4 py-2.5 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{busy ? "Guardando…" : "Seguir"}</button>
     </div>
@@ -7858,7 +7864,7 @@ function PortadaHero({ tournaments, venues, onVerTorneos, onReservar, onRanking 
   );
 }
 
-/* "Elegí cómo usás Smash Point": jugador, organizador o complejo */
+/* "Elegí cómo usás KlubikApp": jugador, organizador o complejo */
 function PortadaPerfiles({ onJugador, onOrganizador, onComplejo }) {
   const perfiles = [
     ["Soy jugador", "Inscribite a torneos, seguí tus partidos en vivo y reservá cancha desde el celular.", "Ver torneos", onJugador],
@@ -7867,7 +7873,7 @@ function PortadaPerfiles({ onJugador, onOrganizador, onComplejo }) {
   ];
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 pb-2" style={F.body} aria-labelledby="perfiles-portada">
-      <p id="perfiles-portada" className="text-xs uppercase tracking-[2px] text-slate-400 mb-3">Elegí cómo usás Smash Point</p>
+      <p id="perfiles-portada" className="text-xs uppercase tracking-[2px] text-slate-400 mb-3">Elegí cómo usás KlubikApp</p>
       <div className="grid gap-3 sm:grid-cols-3">
         {perfiles.map(([titulo, texto, accion, onClick]) => (
           <button key={titulo} type="button" onClick={onClick} className="rounded-2xl p-4 text-left hover:brightness-125 transition" style={tarjetaPortada}>
@@ -7995,7 +8001,7 @@ const LANDINGS = {
     titulo: ["Tu torneo se arma solo.", "Vos disfrutás el fin de semana."],
     bajada: "Inscripciones, grupos, llaves FAP, horarios y resultados en vivo, desde el celular. Sin planillas ni mensajes sueltos.",
     cta: "Quiero organizar",
-    asunto: "Quiero organizar torneos con Smash Point",
+    asunto: "Quiero organizar torneos con KlubikApp",
     dolores: [
       ["Rehacés todo por un cambio", "Una pareja que no puede un horario y se te cae la grilla."],
       ["Cruces a mano", "Armar grupos y llaves te lleva horas."],
@@ -8025,7 +8031,7 @@ const LANDINGS = {
     titulo: ["Tu complejo en orden,", "desde el celular."],
     bajada: "Turnos online, agenda por cancha, mostrador y cantina, cuentas de clientes, caja y reportes en un solo panel.",
     cta: "Probalo en mi complejo",
-    asunto: "Quiero sumar mi complejo a Smash Point",
+    asunto: "Quiero sumar mi complejo a KlubikApp",
     dolores: [
       ["Agenda en papel", "Turnos superpuestos y nadie sabe qué está libre."],
       ["Fiado en un cuaderno", "No sabés cuánto te deben ni quién."],
@@ -8092,7 +8098,7 @@ function LandingPlanes({ para, contacto }) {
     return (
       <div className="rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3" style={tarjetaPortada}>
         <p className="text-slate-300">Armamos el plan según lo que necesites. Los primeros {DIAS_PRUEBA_PLAN} días son sin cargo.</p>
-        <a href={contacto("Consulta por los planes de Smash Point")} className="px-4 py-2 rounded-xl font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Consultar</a>
+        <a href={contacto("Consulta por los planes de KlubikApp")} className="px-4 py-2 rounded-xl font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Consultar</a>
       </div>
     );
   }
@@ -8109,7 +8115,7 @@ function LandingPlanes({ para, contacto }) {
             ? <p className="mt-1"><span className="text-2xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(p.precio)}</span> <span className="text-sm text-slate-400">{p.tipo_cobro === "mensual" ? "por mes" : "por torneo"}</span></p>
             : <p className="mt-1 text-lg font-semibold" style={{ color: BRAND.lime }}>A convenir</p>}
           {lista(incluyePlanPublico(p))}
-          <a href={contacto(`Quiero el plan ${p.nombre} de Smash Point`)} className="mt-4 px-4 py-2 rounded-xl font-semibold text-center" style={p.destacado ? { backgroundColor: BRAND.lime, color: "#14181f" } : { border: `1px solid ${BRAND.lime}99`, color: BRAND.lime }}>Consultar</a>
+          <a href={contacto(`Quiero el plan ${p.nombre} de KlubikApp`)} className="mt-4 px-4 py-2 rounded-xl font-semibold text-center" style={p.destacado ? { backgroundColor: BRAND.lime, color: "#14181f" } : { border: `1px solid ${BRAND.lime}99`, color: BRAND.lime }}>Consultar</a>
         </div>
       ))}
     </div>
@@ -8339,7 +8345,7 @@ function ExplorarPublico({ tournaments, events, circuits, organizers, venues, co
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-4" style={F.body}>
-      <p className="text-xs uppercase tracking-[2px] text-slate-400">Explorá Smash Point</p>
+      <p className="text-xs uppercase tracking-[2px] text-slate-400">Explorá KlubikApp</p>
       <h1 className="mt-1 text-3xl sm:text-4xl" style={{ ...F.display, color: BRAND.ink }}>Explorar <span style={{ color: BRAND.lime }}>{PESTANAS_EXPLORAR.find(([k]) => k === pestana)[1].toLowerCase()}</span></h1>
       <p className="mt-2 text-slate-400">{AYUDA_EXPLORAR[pestana]}</p>
 
@@ -8842,7 +8848,7 @@ function InfoTournamentDetail({ tournament, onBack }) {
           </div>
         )}
       </dl>
-      <p className="text-xs text-teal-500 mt-4">Este torneo no se gestiona en Smash Point: acá solo están sus datos. Para inscribirte, contactá al organizador.</p>
+      <p className="text-xs text-teal-500 mt-4">Este torneo no se gestiona en KlubikApp: acá solo están sus datos. Para inscribirte, contactá al organizador.</p>
     </div>
   );
 }
@@ -9569,7 +9575,7 @@ function InfoTournamentForm({ initial, onSave, onCancel, accessToken }) {
   return (
     <div className="border border-lime-800 rounded-lg p-4 mb-6 space-y-3" style={{ backgroundColor: "rgba(163,230,53,0.05)", ...F.body }}>
       <p className="text-sm font-semibold">{initial ? "Editar torneo informativo" : "Nuevo torneo informativo"}</p>
-      <p className="text-xs text-teal-400">Para torneos de organizadores que no usan Smash Point. Se muestran en "Próximos torneos" con la etiqueta "Solo información", sin parejas, grupos ni llaves.</p>
+      <p className="text-xs text-teal-400">Para torneos de organizadores que no usan KlubikApp. Se muestran en "Próximos torneos" con la etiqueta "Solo información", sin parejas, grupos ni llaves.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs text-teal-400 mb-1">Nombre del torneo</label>
@@ -9923,7 +9929,7 @@ function BackupManager({ organizers, tournaments, circuits, ads, venues, coaches
   const parseAndValidate = (text) => {
     const data = JSON.parse(text);
     if (!Array.isArray(data.tournaments) || !Array.isArray(data.organizers)) {
-      throw new Error("El texto no tiene el formato esperado de un respaldo de Smash Point (faltan 'tournaments' u 'organizers').");
+      throw new Error("El texto no tiene el formato esperado de un respaldo de KlubikApp (faltan 'tournaments' u 'organizers').");
     }
     return data;
   };
@@ -10965,7 +10971,7 @@ function AvisosEnEsteAparato({ token }) {
   if (!soporta) {
     if (!VAPID_PUBLICA) return null;
     contenido = esIphone && !instalada
-      ? <p className="text-xs text-teal-400">Para recibir avisos en el iPhone, abrí Smash Point en Safari, tocá <b>Compartir</b> › <b>Agregar a inicio</b> y entrá desde ese ícono.</p>
+      ? <p className="text-xs text-teal-400">Para recibir avisos en el iPhone, abrí KlubikApp en Safari, tocá <b>Compartir</b> › <b>Agregar a inicio</b> y entrá desde ese ícono.</p>
       : <p className="text-xs text-teal-500">Este navegador no permite recibir avisos.</p>;
   } else if (estado === "cargando") return null;
   else if (estado === "activo") {
@@ -10976,7 +10982,7 @@ function AvisosEnEsteAparato({ token }) {
       </div>
     );
   } else if (estado === "bloqueado") {
-    contenido = <p className="text-xs text-teal-400">Bloqueaste los avisos de Smash Point. Para recibirlos, permitilos en la configuración del navegador (el candadito al lado de la dirección).</p>;
+    contenido = <p className="text-xs text-teal-400">Bloqueaste los avisos de KlubikApp. Para recibirlos, permitilos en la configuración del navegador (el candadito al lado de la dirección).</p>;
   } else {
     contenido = (
       <button type="button" disabled={ocupado} onClick={activar} className="w-full rounded-lg py-2 text-sm font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#0b1c24" }}>
@@ -11046,7 +11052,7 @@ function MailAvisos({ token }) {
           ) : (
             <>
               <p className="text-slate-200 break-all">{datos.email}</p>
-              {!datos.confirmado && <p className="text-amber-400">{enviado ? "Te mandamos un mail: tocá el botón \"Confirmar mail\" (mirá también en Spam)." : "Todavía no lo confirmaste: buscá el mail de Smash Point (mirá también en Spam)."}</p>}
+              {!datos.confirmado && <p className="text-amber-400">{enviado ? "Te mandamos un mail: tocá el botón \"Confirmar mail\" (mirá también en Spam)." : "Todavía no lo confirmaste: buscá el mail de KlubikApp (mirá también en Spam)."}</p>}
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 {!datos.confirmado && <button type="button" disabled={busy} onClick={() => pedir(datos.email)} className="text-teal-300 hover:text-lime-400 disabled:opacity-50">Reenviar</button>}
                 {datos.confirmado && <button type="button" disabled={busy} onClick={() => accion(async () => supabaseRpc("pausar_mail_avisos", { p_pausado: !datos.pausado }, await token()))} className="text-teal-300 hover:text-lime-400 disabled:opacity-50">{datos.pausado ? "Reanudar" : "Pausar"}</button>}
@@ -11185,7 +11191,7 @@ function Campanita({ token, onIr, conMail = false }) {
 }
 
 /* Cartel abajo para quien tiene cuenta y entra desde el navegador del iPhone: ahí no llegan los
-   avisos push hasta agregar Smash Point a la pantalla de inicio. "Ahora no" lo esconde 14 días. */
+   avisos push hasta agregar KlubikApp a la pantalla de inicio. "Ahora no" lo esconde 14 días. */
 const INSTALAR_IPHONE_KEY = "smashpoint:instalar-iphone-hasta";
 function InstalarEnIphone() {
   const [ver, setVer] = useState(() => {
@@ -11201,12 +11207,12 @@ function InstalarEnIphone() {
     setVer(false);
   };
   return (
-    <div role="dialog" aria-label="Instalá Smash Point" className="fixed inset-x-0 bottom-0 z-[60] px-4 pb-4" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
+    <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4 pb-4" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
       <div className="max-w-md mx-auto rounded-xl p-3 text-sm" style={{ ...neonStyle(BRAND.lime), backgroundColor: "#1b2027", color: "#ecfccb" }}>
         <div className="flex items-start gap-3">
           <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="font-semibold">Instalá Smash Point</p>
+            <p className="font-semibold">Instalá KlubikApp</p>
             <p className="text-xs text-teal-300 mt-0.5">Para recibir los avisos en el iPhone, agregala al inicio y entrá desde ese ícono:</p>
             <PasosIphone />
           </div>
@@ -16367,7 +16373,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
                         );
                       })()}
                       {c.telefono && ["por_vencer", "en_gracia", "vencido"].includes(estadoCliente(c, hoyArgentina()).estado) && (
-                        <a href={waLink(c.telefono, `Hola! Te escribimos de Smash Point: tu plan ${estadoCliente(c, hoyArgentina()).estado === "por_vencer" ? "está por vencer" : "está vencido"}. Cuando quieras te pasamos los datos para renovarlo. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="text-[11px] underline text-lime-400">Recordarle por WhatsApp</a>
+                        <a href={waLink(c.telefono, `Hola! Te escribimos de KlubikApp: tu plan ${estadoCliente(c, hoyArgentina()).estado === "por_vencer" ? "está por vencer" : "está vencido"}. Cuando quieras te pasamos los datos para renovarlo. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="text-[11px] underline text-lime-400">Recordarle por WhatsApp</a>
                       )}
                     </div>
                     <p className="text-xs text-teal-400">{c.modo === "por_torneo" ? "Paga por torneo" : c.cuota_mensual != null ? (c.desde > mesHoy ? `Gratis hasta fin de ${etiquetaMes(sumarMeses(c.desde, -1)).toLowerCase()} · después ${formatoPrecio(c.cuota_mensual)} por mes` : `${formatoPrecio(c.cuota_mensual)} por mes desde ${etiquetaMes(c.desde).toLowerCase()}`) : "Gratis, sin cuota"}{!c.activo && " · dado de baja"}{c.nota && ` · ${c.nota}`}</p>
@@ -16441,7 +16447,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
                           {q.debe > 0 && cobrando !== q.c.id && <button type="button" onClick={() => abrirCuota(q)} className="px-3 py-1.5 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar</button>}
                         </div>
                         {q.debe > 0 && q.c.telefono && cobrando !== q.c.id && (
-                          <a href={waLink(q.c.telefono, `Hola ${q.c.nombre}, te recordamos la cuota de Smash Point de ${etiquetaMes(mes).toLowerCase()}: ${formatoPrecio(q.debe)}. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="inline-block mt-1 text-xs text-lime-400 underline">Recordar por WhatsApp</a>
+                          <a href={waLink(q.c.telefono, `Hola ${q.c.nombre}, te recordamos la cuota de KlubikApp de ${etiquetaMes(mes).toLowerCase()}: ${formatoPrecio(q.debe)}. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="inline-block mt-1 text-xs text-lime-400 underline">Recordar por WhatsApp</a>
                         )}
                         {cobrando === q.c.id && (
                           <div className="mt-3 space-y-2">

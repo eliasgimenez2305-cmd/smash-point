@@ -1,4 +1,4 @@
-/* Service worker de Smash Point: recibe las notificaciones push (ver supabase/functions/enviar-push)
+/* Service worker de KlubikApp: recibe las notificaciones push (ver supabase/functions/enviar-push)
    y, al tocarlas, abre la app (o la pestaña que ya estaba abierta). No guarda la página para usarla
    sin conexión: la app siempre se baja fresca. */
 
@@ -8,7 +8,7 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 self.addEventListener("push", (event) => {
   let aviso = {};
   try { aviso = event.data ? event.data.json() : {}; } catch { aviso = { titulo: event.data ? event.data.text() : "" }; }
-  event.waitUntil(self.registration.showNotification(aviso.titulo || "Smash Point", {
+  event.waitUntil(self.registration.showNotification(aviso.titulo || "KlubikApp", {
     body: aviso.texto || "",
     icon: "/icono-192.png",
     badge: "/icono-192.png",
