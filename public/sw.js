@@ -10,8 +10,8 @@ self.addEventListener("push", (event) => {
   try { aviso = event.data ? event.data.json() : {}; } catch { aviso = { titulo: event.data ? event.data.text() : "" }; }
   event.waitUntil(self.registration.showNotification(aviso.titulo || "KlubikApp", {
     body: aviso.texto || "",
-    icon: "/icono-192.png",
-    badge: "/icono-192.png",
+    icon: "/klubik-192.png",
+    badge: "/klubik-192.png",
     tag: aviso.id || undefined,
     data: { url: aviso.url || "/" },
   }));

@@ -6037,7 +6037,7 @@ function InstalarAppAvisos() {
       <div role="dialog" aria-label="Instalá KlubikApp en tu iPhone" className="fixed inset-0 z-[70] flex items-end sm:items-center px-4 pt-4" style={{ ...abajo, backgroundColor: "rgba(0,0,0,0.55)" }} onClick={() => setPasos(false)}>
         <div className={`${caja} w-full`} style={{ ...F.body, ...estiloCaja }} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center gap-3">
-            <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+            <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
             <p className="font-semibold text-slate-100 flex-1">Instalá KlubikApp en tu iPhone</p>
           </div>
           <PasosIphone />
@@ -6054,7 +6054,7 @@ function InstalarAppAvisos() {
     <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4" style={abajo}>
       <div className={caja} style={{ ...F.body, ...estiloCaja }}>
         <div className="flex items-center gap-3">
-          <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+          <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="font-semibold text-slate-100">Tené KlubikApp a mano</p>
             <p className="text-xs text-slate-400">Instalala en tu celular: abre como una app.</p>
@@ -11210,7 +11210,7 @@ function InstalarEnIphone() {
     <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4 pb-4" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
       <div className="max-w-md mx-auto rounded-xl p-3 text-sm" style={{ ...neonStyle(BRAND.lime), backgroundColor: "#1b2027", color: "#ecfccb" }}>
         <div className="flex items-start gap-3">
-          <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+          <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="font-semibold">Instalá KlubikApp</p>
             <p className="text-xs text-teal-300 mt-0.5">Para recibir los avisos en el iPhone, agregala al inicio y entrá desde ese ícono:</p>
