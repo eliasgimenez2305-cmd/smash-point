@@ -10808,6 +10808,9 @@ function PanelIcono({ nombre, className = "w-5 h-5" }) {
    botón ☰ que abre el mismo menú encima. grupos: [{ titulo, items: [[clave, etiqueta, ícono, aviso]] }] */
 function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onLogout, onMiCuenta, titulo, anchoCompleto = false, campanita = null, children }) {
   const [abierto, setAbierto] = useState(false);
+  // En la PC el menú se puede esconder para ganar ancho; se recuerda en este navegador
+  const [escondido, setEscondidoEstado] = useState(() => { try { return localStorage.getItem("sp:menuEscondido") === "1"; } catch { return false; } });
+  const setEscondido = (v) => { setEscondidoEstado(v); try { localStorage.setItem("sp:menuEscondido", v ? "1" : "0"); } catch { /* sin almacenamiento */ } };
   useEffect(() => {
     if (!abierto) return;
     const cerrar = (e) => { if (e.key === "Escape") setAbierto(false); };
@@ -10818,7 +10821,7 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
 
   const menu = (
     <div className="flex flex-col h-full" style={F.body}>
-      <div className="flex items-center gap-3 px-4 py-5 border-b border-teal-900">
+      <div className="flex items-center gap-3 pl-4 pr-10 py-5 border-b border-teal-900">
         {logoUrl
           ? <img src={logoUrl} alt="" className="w-10 h-10 rounded-full object-cover border border-teal-700 shrink-0" />
           : <img src={logoMarkUrl} alt="" className="w-10 h-10 rounded-full object-contain shrink-0" />}
@@ -10861,11 +10864,14 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
   );
 
   return (
-    <div className="lg:pl-64">
-      {/* PC: menú fijo */}
-      <aside className="hidden lg:block fixed inset-y-0 left-0 w-64 border-r border-teal-900 z-30" style={{ backgroundColor: "rgba(6,15,20,0.92)", colorScheme: "dark" }}>
-        {menu}
-      </aside>
+    <div className={escondido ? "" : "lg:pl-64"}>
+      {/* PC: menú fijo (se puede esconder con «) */}
+      {!escondido && (
+        <aside className="hidden lg:block fixed inset-y-0 left-0 w-64 border-r border-teal-900 z-30" style={{ backgroundColor: "rgba(6,15,20,0.92)", colorScheme: "dark" }}>
+          <button type="button" onClick={() => setEscondido(true)} className="absolute top-5 right-2 z-10 w-8 h-8 rounded-lg text-teal-400 hover:text-lime-400 hover:bg-white/5 text-lg leading-none" aria-label="Esconder el menú" title="Esconder el menú">«</button>
+          {menu}
+        </aside>
+      )}
       {/* Celular: barra de arriba y menú desplegable */}
       <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-teal-900" style={{ backgroundColor: "rgba(6,15,20,0.85)" }}>
         <button type="button" onClick={() => setAbierto(true)} className="p-2 -ml-2 rounded-lg text-slate-200 hover:bg-white/5" aria-label="Abrir menú" aria-expanded={abierto}>
@@ -10886,8 +10892,18 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
           </aside>
         </div>
       )}
-      <main className={`px-4 sm:px-6 lg:px-10 py-6 lg:py-8 ${anchoCompleto ? "" : "max-w-5xl"}`}>
-        {campanita && <div className="hidden lg:flex justify-end -mt-4 mb-2">{campanita}</div>}
+      <main className={`px-4 sm:px-6 lg:px-10 py-6 lg:py-8 ${anchoCompleto ? "" : `max-w-5xl${escondido ? " lg:mx-auto" : ""}`}`}>
+        {(escondido || campanita) && (
+          <div className="hidden lg:flex items-center gap-3 -mt-4 mb-2">
+            {escondido && (
+              <button type="button" onClick={() => setEscondido(false)} className="flex items-center gap-2 px-3 py-2 -ml-3 rounded-lg text-slate-200 hover:bg-white/5" aria-label="Mostrar el menú" title="Mostrar el menú">
+                <PanelIcono nombre="menu" className="w-6 h-6" /><span className="text-sm text-teal-400">Menú</span>
+              </button>
+            )}
+            <span className="flex-1" />
+            {campanita}
+          </div>
+        )}
         {titulo && <h1 className="text-xl lg:text-2xl mb-6" style={F.display}>{titulo.toUpperCase()}</h1>}
         {children}
       </main>
