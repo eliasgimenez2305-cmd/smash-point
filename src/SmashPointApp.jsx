@@ -19419,7 +19419,7 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
                 <div key={id} className="border-b border-teal-900/60 last:border-b-0" style={esPago(m) ? { backgroundColor: `${BRAND.lime}0d` } : undefined}>
                   <button type="button" onClick={() => abrir(m)} className="w-full grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-2 text-left items-center hover:bg-white/5">
                     <span className="text-xs text-teal-500">{dia(m.fecha)}</span>
-                    <span className={`min-w-0 truncate ${esPago(m) ? "text-lime-400" : m.tipo === "inscripcion" ? "text-amber-200" : "text-slate-100"}`}>{titulo(m)}{m.venta_id && <span className="text-teal-500"> ›</span>}</span>
+                    <span className={`min-w-0 break-words leading-snug sm:truncate ${esPago(m) ? "text-lime-400" : m.tipo === "inscripcion" ? "text-amber-200" : "text-slate-100"}`}>{titulo(m)}{m.venta_id && <span className="text-teal-500"> ›</span>}</span>
                     <span className="text-right tabular-nums sm:hidden" style={{ color: esPago(m) ? BRAND.lime : "#e2e8f0" }}>{esPago(m) ? `−${plata(m.haber)}` : plata(m.debe)}</span>
                     <span className="text-right tabular-nums text-slate-200 hidden sm:block">{plata(m.debe)}</span>
                     <span className="text-right tabular-nums text-lime-400 hidden sm:block">{plata(m.haber)}</span>
