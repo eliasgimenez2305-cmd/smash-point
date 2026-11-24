@@ -10096,6 +10096,58 @@ function FuncionesManager({ accessToken, onCambio }) {
   );
 }
 
+/* Avisos del creador (ver 20261058_avisos_creador.sql): cuáles recibe. Todos prendidos salvo los que
+   apague (se guardan en avisos_apagados). */
+const AVISOS_CREADOR = [
+  ["torneo_nuevo", "Torneo nuevo"],
+  ["plan_por_vencer", "Plan por vencer (7 y 3 días antes)"],
+  ["plan_en_gracia", "En gracia"],
+  ["plan_vencido", "Plan vencido (solo lectura)"],
+  ["cuotas_mes", "Cuotas del mes (día 1)"],
+  ["cuotas_faltan", "Faltan cobrar (día 15)"],
+  ["cuenta_sin_plan", "Cuenta nueva sin plan"],
+  ["publicidad_termina", "Publicidad por terminar"],
+];
+function AvisosCreadorPrefs({ usuarioId, accessToken }) {
+  const [abierto, setAbierto] = useState(false);
+  const [apagados, setApagados] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!abierto || apagados) return;
+    supabaseTable("avisos_apagados?select=tipo", { accessToken }).then((rows) => setApagados(new Set((rows || []).map((x) => x.tipo)))).catch(() => setError("No se pudieron cargar."));
+  }, [abierto, apagados, accessToken]);
+  const cambiar = async (tipo) => {
+    const apagar = !apagados.has(tipo);
+    setApagados((a) => { const n = new Set(a); if (apagar) n.add(tipo); else n.delete(tipo); return n; });
+    try {
+      if (apagar) await supabaseTable("avisos_apagados", { method: "POST", body: { usuario_id: usuarioId, tipo }, accessToken, prefer: "return=minimal" });
+      else await supabaseTable(`avisos_apagados?tipo=eq.${tipo}`, { method: "DELETE", accessToken, prefer: "return=minimal" });
+      setError("");
+    } catch { setError("No se pudo guardar. Probá de nuevo."); setApagados(null); }
+  };
+  return (
+    <div className="border-t border-teal-900 px-3 py-2">
+      <button type="button" onClick={() => setAbierto(!abierto)} className="text-xs text-teal-400 hover:text-lime-400">{abierto ? "Cerrar" : "Elegir qué avisos recibo"}</button>
+      {abierto && (
+        <div className="mt-2 space-y-1">
+          {error && <p className="text-xs text-red-400">{error}</p>}
+          {!apagados ? <p className="text-xs text-teal-500">Cargando…</p> : AVISOS_CREADOR.map(([k, l]) => {
+            const on = !apagados.has(k);
+            return (
+              <button key={k} type="button" role="switch" aria-checked={on} onClick={() => cambiar(k)} className="w-full flex items-center justify-between gap-2 py-1 text-left text-xs text-slate-200">
+                <span>{l}</span>
+                <span className="w-8 h-4 rounded-full relative shrink-0 transition" style={{ backgroundColor: on ? BRAND.lime : "#334155" }}>
+                  <span className="absolute top-0.5 w-3 h-3 rounded-full transition-all" style={{ backgroundColor: "#071319", left: on ? "1.05rem" : "0.15rem" }} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CreatorHome({ creator, organizers, tournaments, circuits, ads, venues, coaches, events, complejos, onSaveComplejo, onUpdateOrganizer, onCreateOrganizer, onDeleteOrganizer, onDeleteTournament, onSaveInfoTournament, onDeleteCircuit, onAddAd, onUpdateAd, onDeleteAd, onSaveVenue, onDeleteVenue, onSaveCoach, onDeleteCoach, onRestoreBackup, onLogout, onMiCuenta, onFunciones }) {
   const [tab, setTab] = useState("organizadores"); // organizadores | publicidad | torneos | canchas | profes | circuitos | respaldo
   const [infoForm, setInfoForm] = useState(null); // null | "nuevo" | torneo informativo que se está editando
@@ -10110,9 +10162,17 @@ function CreatorHome({ creator, organizers, tournaments, circuits, ads, venues, 
     { titulo: "Gestión", items: [["caja", "Caja", "caja"], ["funciones", "Funciones", "funciones"], ["respaldo", "Respaldo", "respaldo"]] },
   ];
   const titulo = grupos.flatMap((g) => g.items).find(([k]) => k === tab)?.[1] || "Panel";
+  const [vistaCaja, setVistaCaja] = useState({ vista: "mes", n: 0 }); // adónde abre la Caja desde un aviso
+  const tokenCreador = useCallback(async () => creator.accessToken, [creator.accessToken]);
 
   return (
     <PanelLayout
+      campanita={<Campanita token={tokenCreador} pie={<AvisosCreadorPrefs usuarioId={creator.id} accessToken={creator.accessToken} />} onIr={(d) => {
+        if (d.ir === "creador-torneos") setTab("torneos");
+        else if (d.ir === "creador-publicidad") setTab("publicidad");
+        else if (d.ir === "creador-caja") { setVistaCaja((v) => ({ vista: d.vista || "mes", n: v.n + 1 })); setTab("caja"); }
+        setInfoForm(null);
+      }} />}
       nombre={creator.name}
       logoUrl={creator.logoUrl}
       subtitulo="Administración de la plataforma"
@@ -10124,7 +10184,7 @@ function CreatorHome({ creator, organizers, tournaments, circuits, ads, venues, 
       titulo={titulo}
     >
       {tab === "caja" ? (
-        <CajaPlataforma accessToken={creator.accessToken} ads={ads} organizers={organizers} coaches={coaches} venues={venues} />
+        <CajaPlataforma key={vistaCaja.n} vistaInicial={vistaCaja.vista} accessToken={creator.accessToken} ads={ads} organizers={organizers} coaches={coaches} venues={venues} />
       ) : tab === "funciones" ? (
         <FuncionesManager accessToken={creator.accessToken} onCambio={onFunciones} />
       ) : tab === "publicidad" ? (
@@ -11095,7 +11155,7 @@ function ConfirmarMailAvisos() {
   );
 }
 
-function Campanita({ token, onIr, conMail = false }) {
+function Campanita({ token, onIr, conMail = false, pie = null }) {
   const [avisos, setAvisos] = useState(null);
   const [abierta, setAbierta] = useState(false);
   const caja = useRef(null);
@@ -11183,6 +11243,7 @@ function Campanita({ token, onIr, conMail = false }) {
           </div>
           <AvisosEnEsteAparato token={token} />
           {conMail && AVISOS_POR_MAIL && <MailAvisos token={token} />}
+          {pie}
         </div>
       )}
       <InstalarEnIphone />
@@ -16132,13 +16193,13 @@ function ClienteForm({ inicial, opciones, clientes, planes = [], cuentas = [], c
   );
 }
 
-function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], venues = [] }) {
+function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], venues = [], vistaInicial = "mes" }) {
   const mesHoy = hoyArgentina().slice(0, 7);
   const [mes, setMes] = useState(mesHoy);
   const [clientes, setClientes] = useState(null);
   const [movs, setMovs] = useState(null);
   const [error, setError] = useState("");
-  const [vista, setVista] = useState("mes"); // mes | clientes | planes
+  const [vista, setVista] = useState(vistaInicial); // mes | clientes | planes
   const [planes, setPlanes] = useState([]);
   const [creditos, setCreditos] = useState([]);
   const [cargandoCredito, setCargandoCredito] = useState(null); // { clienteId, tipo, monto, medio, cobrar }
