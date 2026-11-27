@@ -13213,8 +13213,10 @@ const DIVIDIR_ERRORES = {
   turno_invalido: "El turno ya no está confirmado.",
 };
 const dividirErrorText = (e) => DIVIDIR_ERRORES[e?.code] || DIVIDIR_ERRORES[e?.pgCode] || DIVIDIR_ERRORES[e?.message] || reservaErrorText(e);
-function DividirTurno({ reservaId, accessToken, esDueno = false, onChanged = () => {}, onCobrado = null, onDeshecho = null }) {
+function DividirTurno({ reservaId, complejoId, accessToken, esDueno = false, verCuentas = true, onChanged = () => {}, onCobrado = null, onDeshecho = null }) {
   const [datos, setDatos] = useState(null);
+  const [aCuenta, setACuenta] = useState(null); // { n, buscar } eligiendo la cuenta de un jugador
+  const [cuentas, setCuentas] = useState(null); // cuentas del complejo (se traen al abrir "A su cuenta")
   const [cuantos, setCuantos] = useState(4);
   const [cobrando, setCobrando] = useState(null); // n del jugador que está pagando
   const [anulando, setAnulando] = useState(null);
@@ -13238,6 +13240,7 @@ function DividirTurno({ reservaId, accessToken, esDueno = false, onChanged = () 
   const dividir = (n) => run(() => supabaseRpc("dividir_turno", { p_reserva: reservaId, p_partes: n }, accessToken));
   const deshacer = () => run(() => supabaseRpc("deshacer_division", { p_reserva: reservaId }, accessToken)).then((ok) => { if (ok && onDeshecho) onDeshecho(); });
   const nombreDe = (j) => j.nombre || `Jugador ${j.n}`;
+  const soloCuenta = (j) => j.medios?.length === 1 && j.medios[0] === "cuenta";
   const guardarNombre = () => {
     const { n, texto } = nombrando;
     setNombrando(null);
@@ -13247,6 +13250,22 @@ function DividirTurno({ reservaId, accessToken, esDueno = false, onChanged = () 
     await supabaseRpc("cobrar_parte_turno", { p_reserva: reservaId, p_parte: j.n, p_pagos: pagos }, accessToken);
     setCobrando(null);
   }, `${nombreDe(j)} pagó ${formatoPrecio(pagos.reduce((s, p) => s + p.monto, 0))}.`).then((ok) => { if (ok && onCobrado) onCobrado(); });
+  const abrirACuenta = (j) => {
+    setACuenta({ n: j.n, buscar: j.cuenta_id ? "" : j.nombre || "" }); setCobrando(null); setError("");
+    if (!cuentas) supabaseTable(`cuentas?complejo_id=eq.${encodeURIComponent(complejoId)}&select=id,nombre,telefono&order=nombre.asc`, { accessToken })
+      .then((rs) => setCuentas(rs || [])).catch(() => setCuentas([]));
+  };
+  // A la cuenta elegida, o a una nueva con el nombre escrito
+  const pasarACuenta = (j, cuenta = null) => run(async () => {
+    let c = cuenta;
+    if (!c) {
+      const nombre = aCuenta.buscar.trim().slice(0, 60);
+      [c] = await supabaseTable("cuentas", { method: "POST", body: { complejo_id: complejoId, nombre }, accessToken, prefer: "return=representation" });
+      setCuentas(null);
+    }
+    await supabaseRpc("pasar_parte_a_cuenta", { p_reserva: reservaId, p_parte: j.n, p_cuenta: c.id }, accessToken);
+    setACuenta(null);
+  }, `Pasó a la cuenta de ${cuenta?.nombre || aCuenta.buscar.trim()}: ${formatoPrecio(j.debe)}.`);
   const anular = (j) => run(async () => { await supabaseRpc("anular_pagos_parte", { p_reserva: reservaId, p_parte: j.n }, accessToken); setAnulando(null); },
     `Se anuló lo que pagó ${nombreDe(j)}.`);
   // Tocar un jugador en un producto: si iba entre todos, pasa a ser solo de ese; si no, lo suma o lo
@@ -13313,20 +13332,54 @@ function DividirTurno({ reservaId, accessToken, esDueno = false, onChanged = () 
                 )}
                 {debe > 0
                   ? <span className="font-semibold tabular-nums text-slate-100">{formatoPrecio(debe)}</span>
-                  : <span className="text-lime-400 font-semibold">✓ Pagó{j.medios?.length ? ` · ${j.medios.map(medioCobroLabel).join(" + ")}` : ""}</span>}
+                  : <span className="text-lime-400 font-semibold">✓ {soloCuenta(j) ? "A su cuenta" : "Pagó"}{j.medios?.length && !soloCuenta(j) ? ` · ${j.medios.map(medioCobroLabel).join(" + ")}` : ""}</span>}
               </div>
               <p className="text-xs text-teal-500 pl-8">
                 Cancha {formatoPrecio(j.cancha) || "$0"}{Number(j.consumos) > 0 ? ` + consumos ${formatoPrecio(j.consumos)}` : ""}
                 {pagado > 0 && debe > 0 ? ` · pagó ${formatoPrecio(pagado)}` : ""}
+                {Number(j.a_cuenta) > 0 ? ` · ${formatoPrecio(j.a_cuenta)} en la cuenta de ${j.cuenta_nombre || "su cuenta"}` : ""}
               </p>
               <div className="pl-8 flex flex-wrap items-center gap-3 text-xs">
                 {debe > 0 && cobrando !== j.n && (
-                  <button type="button" onClick={() => { setCobrando(j.n); setError(""); }} className="px-3 py-1.5 rounded-lg font-semibold text-sm" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar {formatoPrecio(debe)}</button>
+                  <button type="button" onClick={() => { setCobrando(j.n); setACuenta(null); setError(""); }} className="px-3 py-1.5 rounded-lg font-semibold text-sm" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar {formatoPrecio(debe)}</button>
+                )}
+                {debe > 0 && verCuentas && aCuenta?.n !== j.n && (
+                  <button type="button" onClick={() => abrirACuenta(j)} className="text-cyan-300 underline">A su cuenta</button>
                 )}
                 {esDueno && pagado > 0 && (anulando === j.n ? (
                   <span className="text-red-300">¿Anular lo que pagó? <button type="button" disabled={busy} onClick={() => anular(j)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
                 ) : <button type="button" onClick={() => setAnulando(j.n)} className="text-red-400 underline">Anular pago</button>)}
               </div>
+              {aCuenta?.n === j.n && (
+                <div className="pl-8 space-y-2">
+                  {j.cuenta_id && (
+                    <button type="button" disabled={busy} onClick={() => pasarACuenta(j, { id: j.cuenta_id, nombre: j.cuenta_nombre })} className="px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.cyan, color: "#14181f" }}>
+                      Pasar {formatoPrecio(debe)} a la cuenta de {j.cuenta_nombre}
+                    </button>
+                  )}
+                  <input value={aCuenta.buscar} onChange={(e) => setACuenta({ ...aCuenta, buscar: e.target.value })} placeholder={j.cuenta_id ? "U otra cuenta: buscá por nombre" : "Buscá la cuenta por nombre"}
+                    aria-label="Buscar la cuenta del jugador" className="w-full px-3 py-2 rounded-lg border text-base" style={adminInput} autoFocus={!j.cuenta_id} />
+                  {cuentas === null ? <p className="text-xs opacity-60">Cargando cuentas…</p> : (() => {
+                    const texto = normalizeName(aCuenta.buscar);
+                    const coinciden = texto.length < 2 ? [] : cuentas.filter((c) => c.id !== j.cuenta_id && normalizeName(c.nombre).includes(texto)).slice(0, 6);
+                    const exacta = cuentas.some((c) => normalizeName(c.nombre) === texto);
+                    return (
+                      <ul className="rounded-lg border border-teal-900 divide-y divide-teal-900/70">
+                        {coinciden.map((c) => (
+                          <li key={c.id}><button type="button" disabled={busy} onClick={() => pasarACuenta(j, c)} className="w-full text-left px-3 py-2 hover:bg-white/5 disabled:opacity-50">
+                            {c.nombre}{c.telefono && <span className="text-xs text-teal-500"> · {formatArPhone(c.telefono)}</span>}
+                          </button></li>
+                        ))}
+                        {texto.length >= 2 && !exacta && (
+                          <li><button type="button" disabled={busy} onClick={() => pasarACuenta(j)} className="w-full text-left px-3 py-2 text-lime-400 hover:bg-white/5 disabled:opacity-50">+ Crear la cuenta «{aCuenta.buscar.trim()}» y pasar {formatoPrecio(debe)}</button></li>
+                        )}
+                        {texto.length < 2 && <li className="px-3 py-2 text-xs text-teal-500">Escribí al menos 2 letras.</li>}
+                      </ul>
+                    );
+                  })()}
+                  <button type="button" onClick={() => setACuenta(null)} className="text-xs text-teal-400">Cancelar</button>
+                </div>
+              )}
               {cobrando === j.n && (
                 <div className="pl-8">
                   <PagosEditor key={`${j.n}|${debe}`} total={debe} medios={MEDIOS_VENTA} exacto textoGuardar={`Cobrar ${formatoPrecio(debe)}`} busy={busy}
@@ -13482,7 +13535,7 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
             {r.estado === "confirmada" && (
               <>
                 {r.tipo === "turno" && (r.partes || dividiendo) ? (
-                  <DividirTurno reservaId={r.id} accessToken={accessToken} esDueno={dueno} onChanged={async () => { await onChanged(); await cargarConsumos(); }} onDeshecho={() => setDividiendo(false)} />
+                  <DividirTurno reservaId={r.id} complejoId={r.complejo_id} accessToken={accessToken} esDueno={dueno} verCuentas={verCuentas} onChanged={async () => { await onChanged(); await cargarConsumos(); }} onDeshecho={() => setDividiendo(false)} />
                 ) : (<>
                 {r.tipo === "turno" && (!r.medio_pago || pendiente > 0) && (
                   <button type="button" onClick={() => setDividiendo(true)} className="w-full px-3 py-2 rounded-lg border border-teal-700 text-teal-100 hover:border-lime-400">
@@ -14997,7 +15050,7 @@ const MEDIOS_COBRO = [["efectivo", "Efectivo"], ["transferencia", "Transferencia
 // Cuentas e inscripciones también aceptan débito (ver 20261029_cargar_a_turno.sql)
 // Inscripciones y cuentas de la cantina: también se pueden bonificar (quedan pagas sin entrar a la caja)
 const MEDIOS_CUENTA = [...MEDIOS_COBRO, ["debito", "Débito"], ["bonificado", "Bonificado"]];
-const medioCobroLabel = (m) => (m === "bonificado" ? "Bonificado" : m === "dividido" ? "Dividido" : MEDIOS_VENTA.find(([k]) => k === m)?.[1] || m);
+const medioCobroLabel = (m) => (m === "bonificado" ? "Bonificado" : m === "dividido" ? "Dividido" : m === "cuenta" ? "A cuenta" : MEDIOS_VENTA.find(([k]) => k === m)?.[1] || m);
 
 /* Precio por jugador de una categoría: el suyo o, si no tiene, el del torneo (null = sin precio) */
 function precioJugador(tournament, category) {
@@ -19148,7 +19201,7 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
                 }} className="px-3 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cargar el ticket al turno</button>
               </div>
             )}
-            <DividirTurno key={`${turno.id}|${versionDiv}`} reservaId={turno.id} accessToken={accessToken} esDueno={esDueno} onChanged={() => setTurnos(null)}
+            <DividirTurno key={`${turno.id}|${versionDiv}`} reservaId={turno.id} complejoId={complejoId} accessToken={accessToken} esDueno={esDueno} onChanged={() => setTurnos(null)}
               onDeshecho={() => setDividir(false)} />
             {!turno.partes && <button type="button" onClick={() => setDividir(false)} className="text-xs text-teal-400 underline">Volver: cobrar todo junto</button>}
           </div>
