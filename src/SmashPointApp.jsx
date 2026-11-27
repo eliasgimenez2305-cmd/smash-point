@@ -19,7 +19,7 @@ import { courtVenueIndex, courtIsOpen, closedCourtSlots, courtsOfDay, matchesAtC
 import { duplicarTorneo, nombreSiguiente } from "./duplicar.js";
 import { claveEquipo, leerFixture, revisarFixture, todosContraTodos, armarSemis, cruceFinal } from "./liga.js";
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
-import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope } from "./cuentas.js";
+import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope, movimientosProveedor } from "./cuentas.js";
 import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from "./planes.js";
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
@@ -17797,6 +17797,7 @@ function ComprasPanel({ complejos, venues, accessToken }) {
   const [anulando, setAnulando] = useState(null);
   const [busy, setBusy] = useState(false);
   const [provForm, setProvForm] = useState(null); // { id?, nombre, telefono }
+  const [extractoDe, setExtractoDe] = useState(null); // proveedor con el extracto abierto
   const nombreComplejo = (id) => venues.find((v) => v.id === id)?.name || "Complejo";
   const c = encodeURIComponent(complejoId);
 
@@ -17868,7 +17869,10 @@ function ComprasPanel({ complejos, venues, accessToken }) {
         </select>
       )}
       {error && <p className="text-red-400">{error}</p>}
-      {datos === null ? (!error && <p className="opacity-60">Cargando…</p>) : nueva ? (
+      {datos === null ? (!error && <p className="opacity-60">Cargando…</p>) : extractoDe ? (
+        <ExtractoProveedor proveedor={extractoDe} complejoId={complejoId} complejoNombre={nombreComplejo(complejoId)} accessToken={accessToken}
+          onBack={() => setExtractoDe(null)} onChanged={load} />
+      ) : nueva ? (
         <NuevaCompra complejoId={complejoId} proveedores={datos.proveedores} productos={datos.productos} costos={datos.costos} accessToken={accessToken}
           onCancel={() => setNueva(false)} onDone={() => { setNueva(false); load(); }} onProveedorNuevo={load} />
       ) : (
@@ -17947,7 +17951,7 @@ function ComprasPanel({ complejos, venues, accessToken }) {
                   const debe = deudaDe(pv.id);
                   return (
                     <li key={pv.id} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="flex-1 min-w-[8rem] text-slate-100">{pv.nombre}{pv.telefono && <span className="block text-xs text-teal-500">{formatArPhone(pv.telefono)}</span>}</span>
+                      <button type="button" onClick={() => setExtractoDe(pv)} className="flex-1 min-w-[8rem] text-left text-slate-100 hover:text-lime-400">{pv.nombre} <span className="text-teal-500">›</span>{pv.telefono && <span className="block text-xs text-teal-500">{formatArPhone(pv.telefono)}</span>}</button>
                       {debe > 0 ? <span className="text-xs font-semibold text-amber-300">Le debés {formatoPrecio(debe)}</span> : <span className="text-xs text-teal-500">Al día</span>}
                       {pv.telefono && <a href={waLink(pv.telefono, "")} target="_blank" rel="noreferrer" className="text-xs text-teal-300 underline">WhatsApp</a>}
                       <button type="button" onClick={() => setProvForm({ id: pv.id, nombre: pv.nombre, telefono: pv.telefono ? formatArPhone(pv.telefono) : "" })} className="text-xs text-teal-300 underline">Editar</button>
@@ -17959,6 +17963,145 @@ function ComprasPanel({ complejos, venues, accessToken }) {
           </section>
         </>
       )}
+    </div>
+  );
+}
+
+/* Extracto de un proveedor, igual que el de las cuentas de clientes: Debe (compras), Haber (pagos) y
+   Saldo (lo que se le debe), con filtro de período y saldo anterior. Cada renglón abre el detalle de la
+   compra; desde ahí se paga o se anula. "Pagar todo" marca pagadas todas las que se deben. */
+function ExtractoProveedor({ proveedor: pv, complejoId, complejoNombre, accessToken, onBack, onChanged }) {
+  const [movs, setMovs] = useState(null);
+  const [periodo, setPeriodo] = useState("3meses"); // mes | 3meses | todo
+  const [abierto, setAbierto] = useState(null);
+  const [pagando, setPagando] = useState(null); // { ids, medio }
+  const [anulando, setAnulando] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const compras = await supabaseTable(`compras?complejo_id=eq.${encodeURIComponent(complejoId)}&proveedor_id=eq.${pv.id}&order=fecha.asc,created_at.asc&select=*,compra_items(descripcion,cantidad,costo_unitario)`, { accessToken });
+      setMovs(armarExtracto(movimientosProveedor(compras || [])));
+      setError("");
+    } catch { setError("No se pudo cargar el extracto."); }
+  }, [complejoId, pv.id, accessToken]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn, okMsg) => {
+    setBusy(true); setError(""); setAviso("");
+    try { await fn(); await load(); await onChanged(); if (okMsg) setAviso(okMsg); } catch (e) { setError(compraErrorText(e)); }
+    finally { setBusy(false); }
+  };
+  const debidas = (movs || []).filter((m) => m.tipo === "compra" && !m.compra.pagada_at).map((m) => m.compra);
+  const saldo = movs?.length ? movs[movs.length - 1].saldo : 0;
+  const pagar = () => {
+    const { ids, medio } = pagando;
+    const monto = debidas.filter((x) => ids.includes(x.id)).reduce((s, x) => s + Number(x.total), 0);
+    run(async () => {
+      for (const id of ids) await supabaseRpc("pagar_compra", { p_compra: id, p_medio: medio, p_fecha: hoyArgentina() }, accessToken);
+      setPagando(null); setAbierto(null);
+    }, `Pagado: ${formatoPrecio(monto)} (${medioCobroLabel(medio)})`);
+  };
+  const anular = (id) => run(async () => { await supabaseRpc("anular_compra", { p_compra: id }, accessToken); setAnulando(null); setAbierto(null); }, "Compra anulada: volvió el stock.");
+
+  const dia = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+  const plata = (n) => (n ? Math.round(n).toLocaleString("es-AR") : "");
+  const { anterior, filas } = movs ? extractoDesde(movs, desdeFiltro(periodo, hoyArgentina())) : { anterior: 0, filas: [] };
+  const renglones = (c) => (c.compra_items || []).map((i) => `${i.cantidad} ${i.descripcion}`).join(", ");
+  const titulo = (m) => (m.tipo === "pago" ? `Pago · ${medioCobroLabel(m.medio)}` : renglones(m.compra) || "Compra");
+  // WhatsApp con lo que se le debe, compra por compra
+  const mensaje = `Hola ${pv.nombre}, te paso lo que tenemos pendiente en ${complejoNombre}:\n${debidas.map((c) => `${dia(c.fecha)} ${renglones(c) || "Compra"}: ${formatoPrecio(c.total)}`).join("\n")}\nTotal: ${formatoPrecio(saldo)}.`;
+  const linkWa = pv.telefono ? waLink(pv.telefono, mensaje) : `https://wa.me/?text=${encodeURIComponent(mensaje)}`;
+  const elegirMedio = (
+    pagando && (
+      <span className="flex flex-wrap items-center gap-1">
+        {MEDIOS_VENTA.map(([m, l]) => <button key={m} type="button" onClick={() => setPagando({ ...pagando, medio: m })} className={`px-2 py-1 rounded border text-xs ${pagando.medio === m ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>)}
+        <button type="button" disabled={busy} onClick={pagar} className="px-3 py-1 rounded font-semibold text-xs disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Pagar</button>
+        <button type="button" onClick={() => setPagando(null)} className="text-teal-400 text-xs">✕</button>
+      </span>
+    )
+  );
+  const grilla = "grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2";
+
+  return (
+    <div className="space-y-4 text-sm" style={F.body}>
+      <button type="button" onClick={onBack} className="text-teal-400 hover:text-lime-400">← Compras</button>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex-1 min-w-[10rem]">
+          <h2 className="text-xl text-slate-100" style={F.display}>{pv.nombre.toUpperCase()}</h2>
+          {pv.telefono && <p className="text-teal-300">{formatArPhone(pv.telefono)}</p>}
+        </div>
+        <span className="text-lg font-semibold" style={{ color: saldo > 0 ? "#fbbf24" : BRAND.lime }}>{saldo > 0 ? `Le debés ${formatoPrecio(saldo)}` : "Al día"}</span>
+      </div>
+      {error && <p className="text-red-400">{error}</p>}
+      {aviso && <p className="text-lime-400">{aviso}</p>}
+
+      <div className="flex flex-wrap gap-2 items-center">
+        {debidas.length > 0 && (pagando && pagando.ids.length > 1 ? elegirMedio : (
+          <button type="button" onClick={() => setPagando({ ids: debidas.map((c) => c.id), medio: "transferencia" })} className="px-4 py-2 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
+            {debidas.length === 1 ? `Pagar ${formatoPrecio(saldo)}` : `Pagar todo ${formatoPrecio(saldo)}`}
+          </button>
+        ))}
+        {saldo > 0 && <a href={linkWa} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg border border-teal-700 text-teal-200">Mandar el extracto por WhatsApp</a>}
+      </div>
+
+      <div>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <p className="flex-1 text-xs uppercase tracking-wide text-teal-500">Extracto</p>
+          {[["mes", "Este mes"], ["3meses", "3 meses"], ["todo", "Todo"]].map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setPeriodo(k)} className={`px-2.5 py-1 rounded-full border text-xs ${periodo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+          ))}
+        </div>
+        {movs === null ? (!error && <p className="opacity-60">Cargando…</p>) : movs.length === 0 ? <p className="text-teal-400">Todavía no hay compras a este proveedor.</p> : (
+          <div className="rounded-lg border border-teal-900 overflow-hidden">
+            <div className={`${grilla} py-2 text-[11px] uppercase tracking-wide text-teal-400 border-b border-teal-900`}>
+              <span>Fecha</span><span>Movimiento</span><span className="text-right sm:hidden">Importe</span><span className="text-right hidden sm:block">Debe</span><span className="text-right hidden sm:block">Haber</span><span className="text-right">Saldo</span>
+            </div>
+            {periodo !== "todo" && (
+              <div className={`${grilla} py-1.5 text-xs text-teal-500 border-b border-teal-900/60`}>
+                <span /><span>Saldo anterior</span><span /><span className="hidden sm:block" /><span className="text-right tabular-nums">{plata(anterior) || "0"}</span>
+              </div>
+            )}
+            {filas.length === 0 && <p className="px-3 py-2 text-teal-400 text-xs">Sin movimientos en este período.</p>}
+            {filas.map((m) => {
+              const esPago = m.tipo === "pago";
+              const c = m.compra;
+              return (
+                <div key={m.id} className="border-b border-teal-900/60 last:border-b-0" style={esPago ? { backgroundColor: `${BRAND.lime}0d` } : undefined}>
+                  <button type="button" onClick={() => setAbierto(abierto === m.id ? null : m.id)} className={`w-full ${grilla} py-2 text-left items-center hover:bg-white/5`}>
+                    <span className="text-xs text-teal-500">{dia(m.fecha)}</span>
+                    <span className={`min-w-0 break-words leading-snug sm:truncate ${esPago ? "text-lime-400" : "text-slate-100"}`}>{titulo(m)}{!esPago && !c.pagada_at && <span className="text-amber-300 text-xs"> · a pagar</span>}<span className="text-teal-500"> ›</span></span>
+                    <span className="text-right tabular-nums sm:hidden" style={{ color: esPago ? BRAND.lime : "#e2e8f0" }}>{esPago ? `−${plata(m.haber)}` : plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-slate-200 hidden sm:block">{plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-lime-400 hidden sm:block">{plata(m.haber)}</span>
+                    <span className="text-right tabular-nums" style={{ color: m.saldo > 0 ? "#fcd34d" : BRAND.lime }}>{m.saldo < 0 ? `−${plata(-m.saldo)}` : plata(m.saldo) || "0"}</span>
+                  </button>
+                  {abierto === m.id && (
+                    <div className="px-3 pb-3 pt-1 space-y-2 text-xs">
+                      <div className="rounded-lg border border-dashed border-teal-800 p-2.5 space-y-1 max-w-sm">
+                        {(c.compra_items || []).map((it, i) => (
+                          <p key={i} className="flex justify-between gap-2 text-slate-200"><span>{it.cantidad} × {it.descripcion}</span><span className="tabular-nums">{formatoPrecio(it.cantidad * it.costo_unitario)}</span></p>
+                        ))}
+                        <p className="flex justify-between gap-2 text-slate-100 font-semibold border-t border-teal-900 pt-1"><span>Total</span><span className="tabular-nums">{formatoPrecio(c.total)}</span></p>
+                        <p className="text-teal-500">Compra del {dia(c.fecha)}{c.pagada_at ? ` · pagada el ${dia(c.pagada_at)} con ${medioCobroLabel(c.medio)}` : " · a pagar"}{c.cargada_por_email ? ` · cargó ${c.cargada_por_email}` : ""}</p>
+                        {c.nota && <p className="text-teal-400 italic">{c.nota}</p>}
+                      </div>
+                      <div className="flex flex-wrap gap-3 items-center">
+                        {!c.pagada_at && (pagando?.ids.length === 1 && pagando.ids[0] === c.id ? elegirMedio : <button type="button" onClick={() => setPagando({ ids: [c.id], medio: "transferencia" })} className="text-lime-400 font-semibold">Marcar pagada</button>)}
+                        {anulando === c.id ? (
+                          <span className="text-red-300">Se anula la compra entera y vuelve el stock. ¿Anular? <button type="button" disabled={busy} onClick={() => anular(c.id)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
+                        ) : <button type="button" onClick={() => setAnulando(c.id)} className="text-red-400">Anular</button>}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

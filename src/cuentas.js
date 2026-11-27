@@ -44,3 +44,14 @@ export function chequearTope({ debe = 0, venta = 0, tope = null }) {
   const pasa = tope == null ? 0 : Math.max(0, Math.round((quedaria - tope) * 100) / 100);
   return { quedaria, tope, pasa };
 }
+
+/* Movimientos de la cuenta con un proveedor (ver 20261026_compras_gastos_fijos.sql): cada compra va al
+   Debe el día de la compra (lo que se le debe) y, si está pagada, el pago va al Haber el día que se
+   pagó. Las anuladas no cuentan. Se pasan a armarExtracto para tener el saldo. */
+export function movimientosProveedor(compras = []) {
+  return compras.filter((c) => !c.anulada).flatMap((c) => {
+    const total = Number(c.total) || 0;
+    const compra = { id: `c-${c.id}`, tipo: "compra", compra: c, fecha: c.fecha, debe: total, haber: 0 };
+    return c.pagada_at ? [compra, { id: `p-${c.id}`, tipo: "pago", compra: c, fecha: c.pagada_at, medio: c.medio, debe: 0, haber: total }] : [compra];
+  });
+}
