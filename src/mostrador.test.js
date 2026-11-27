@@ -92,7 +92,7 @@ test("porcentaje con coma decimal: 12,5% es 12,5, no 125", () => {
   assert.equal(ajusteDe(10000, { modo: "%", valor: leerPorcentaje("12,5") }), -1250);
 });
 
-import { estadoFilaStock, planillaProductos } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, leerNumeroInterno } from "./mostrador.js";
 
 test("estadoFilaStock: cocina, negativo, sin, poco y normal", () => {
   assert.equal(estadoFilaStock({ stock: null }), "cocina");
@@ -117,4 +117,20 @@ test("planillaProductos: busca por nombre o código y ordena con los vacíos al 
   assert.deepEqual(planillaProductos(ps, { buscar: "7790" }).map((p) => p.id), ["a"]);
   assert.deepEqual(planillaProductos(ps, { buscar: "rem-m" }).map((p) => p.id), ["d"]);
   assert.deepEqual(planillaProductos(ps, { col: "ganancia", costos: { a: 900, c: 4000 }, asc: false }).map((p) => p.id), ["a", "c", "b", "d"]);
+});
+
+test("número interno: se busca exacto (12 o #12), en la planilla y con Enter en el Mostrador", () => {
+  const ps = [
+    { id: "a", nombre: "Agua", numero: 1, codigo: "12" },
+    { id: "b", nombre: "Gaseosa", numero: 12 },
+    { id: "c", nombre: "Grip 120", numero: 3 },
+  ];
+  assert.equal(leerNumeroInterno("#12"), 12);
+  assert.equal(leerNumeroInterno("agua"), null);
+  assert.deepEqual(planillaProductos(ps, { buscar: "12" }).map((p) => p.id), ["a", "b", "c"]); // código 12, n.º 12 y "Grip 120"
+  assert.deepEqual(planillaProductos(ps, { buscar: "3" }).map((p) => p.id), ["c"]); // n.º 3 exacto, no "contiene"
+  assert.equal(buscarPorCodigo(ps, "12").p.id, "a"); // el código de barras gana
+  assert.equal(buscarPorCodigo(ps, "#12").p.id, "b");
+  assert.equal(buscarPorCodigo(ps, "3").p.id, "c");
+  assert.deepEqual(planillaProductos(ps, { col: "numero", asc: false }).map((p) => p.id), ["b", "c", "a"]);
 });

@@ -95,7 +95,14 @@ export function masVendidos(productos, items) {
 /* Talles de un producto (vienen adentro de cada producto), en su orden */
 export const tallesDe = (p) => [...(p?.producto_talles || [])].sort((a, b) => a.orden - b.orden || a.talle.localeCompare(b.talle));
 
-/* Producto (y talle) con ese código exacto, o null */
+/* Número interno escrito como "12" o "#12" (ver 20261059_productos_numero.sql), o null */
+export function leerNumeroInterno(texto) {
+  const m = String(texto || "").trim().match(/^#?\s*(\d{1,6})$/);
+  return m ? Number(m[1]) : null;
+}
+export const esNumeroInterno = (p, texto) => { const n = leerNumeroInterno(texto); return n != null && Number(p.numero) === n; };
+
+/* Producto (y talle) con ese código de barras exacto o, si no hay, con ese número interno; o null */
 export function buscarPorCodigo(productos, codigo) {
   const c = String(codigo || "").trim();
   if (!c) return null;
@@ -104,7 +111,8 @@ export function buscarPorCodigo(productos, codigo) {
     const t = (p.producto_talles || []).find((x) => x.codigo && x.codigo === c);
     if (t) return { p, talle: t.talle };
   }
-  return null;
+  const p = productos.find((x) => esNumeroInterno(x, c));
+  return p ? { p, talle: null } : null;
 }
 
 /* Talles sugeridos para indumentaria */
@@ -122,16 +130,18 @@ export function estadoFilaStock(p) {
   return s <= minimoStock(p) ? "poco" : "normal";
 }
 
-/* Filtra por texto (nombre o código, también el de los talles) y ordena por una columna.
-   col: codigo | nombre | rubro | precio | costo | ganancia | stock. costos: productoId -> costo.
+/* Filtra por texto (nombre, número interno exacto o código de barras, también el de los talles) y
+   ordena por una columna. col: numero | codigo | nombre | rubro | precio | costo | ganancia | stock. costos: productoId -> costo.
    Los vacíos (sin código, sin costo, Cocina) van siempre al final. */
 export function planillaProductos(productos, { buscar = "", col = "nombre", asc = true, costos = {} } = {}) {
   const texto = String(buscar).trim().toLowerCase();
   const filas = productos.filter((p) => !texto
+    || esNumeroInterno(p, texto)
     || String(p.nombre || "").toLowerCase().includes(texto)
     || String(p.codigo || "").toLowerCase().includes(texto)
     || tallesDe(p).some((t) => String(t.codigo || "").toLowerCase().includes(texto)));
   const valor = (p) => {
+    if (col === "numero") return p.numero == null ? null : Number(p.numero);
     if (col === "precio") return Number(p.precio);
     if (col === "stock") return p.stock == null ? null : Number(p.stock);
     if (col === "costo") return costos[p.id] == null ? null : Number(costos[p.id]);

@@ -24,7 +24,7 @@ import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
 import { TIPOS_MOVIMIENTO, ORIGENES_LIBRO, aCentavos, centavosATexto, resumenLibro, barrasPorCategoria, signoMovimiento, filtrarMovimientos, separarPagos } from "./caja.js";
-import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, TALLES_SUGERIDOS } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, esNumeroInterno, TALLES_SUGERIDOS } from "./mostrador.js";
 import { PASO, DURACIONES, etiquetaHora, horarioCancha, duracionesOfrecidas, precioDe, iniciosPosibles, sumarDias, instante, minutoEnGrilla, hoyArgentina, etiquetaFecha, ocupacion, motivoNoEntra, filasAgenda, fechasSemanales, leerPrecio, formatoPrecio, iniciosLibres, horariosConLibres, franjaDe, FRANJAS, precioDesde, rangoPeriodo, fechaArgentina, sumarMeses, etiquetaMes, agruparSeries, canchaDelDia } from "./reservas.js";
 
 /* ---------- Utilidades de datos ---------- */
@@ -19202,7 +19202,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const texto = buscar.trim().toLowerCase();
   // Buscando se busca en todos; si no, la categoría elegida (Más vendidos: todos, los que más salen primero)
   const visibles = !productos ? [] : texto
-    ? productos.filter((p) => p.nombre.toLowerCase().includes(texto))
+    ? productos.filter((p) => esNumeroInterno(p, texto) || p.nombre.toLowerCase().includes(texto))
     : rubro === MAS_VENDIDOS ? masVendidos(productos, vendidos30) : productos.filter((p) => p.rubro === rubro);
   const renglones = [
     ...Object.entries(carrito).filter(([, n]) => n > 0).map(([k, n]) => ({ key: k, ...deClave(k), cantidad: n }))
@@ -19448,7 +19448,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {productos === null ? (!error && <p className="opacity-60">Cargando…</p>) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_23rem] items-start">
           <div className="space-y-3 min-w-0">
-            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); alEnter(); } }} placeholder="Buscar o escanear código" aria-label="Buscar producto o escanear código" className="w-full px-4 py-2.5 rounded-xl border text-base" style={adminInput} />
+            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); alEnter(); } }} placeholder="Buscar, n.º o escanear código" aria-label="Buscar producto, número o escanear código" className="w-full px-4 py-2.5 rounded-xl border text-base" style={adminInput} />
             {!texto && productos.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {[[MAS_VENDIDOS, "Más vendidos"], ...rubros.map((r) => [r, r])].map(([k, l]) => (
@@ -20233,7 +20233,7 @@ function CategoriasEditor({ complejoId, accessToken, rubrosTabla, productos, onC
 /* Vista "Planilla" de Productos y stock (en la compu): una tabla densa que se ordena tocando la
    columna y se recorre con las flechas (Enter abre Editar). Stock negativo o en cero en rojo,
    en el mínimo en amarillo. Reponer va en la misma fila (los productos con talles, desde Editar). */
-const COLUMNAS_PLANILLA = [["codigo", "Código", ""], ["nombre", "Producto", ""], ["rubro", "Categoría", ""], ["precio", "Precio", "text-right"], ["costo", "Costo", "text-right"], ["ganancia", "Gana", "text-right"], ["stock", "Stock", "text-right"]];
+const COLUMNAS_PLANILLA = [["numero", "Cód.", "text-right"], ["codigo", "Cód. barras", ""], ["nombre", "Producto", ""], ["rubro", "Categoría", ""], ["precio", "Precio", "text-right"], ["costo", "Costo", "text-right"], ["ganancia", "Gana", "text-right"], ["stock", "Stock", "text-right"]];
 const COLOR_STOCK = { negativo: "#f87171", sin: "#f87171", poco: "#fbbf24", normal: "#e2e8f0", cocina: "#64748b" };
 function PlanillaProductos({ filas, costos, esDueno, busy, orden, onOrden, reponer, onReponer, onSumar, onEditar }) {
   const [sel, setSel] = useState(0);
@@ -20272,6 +20272,7 @@ function PlanillaProductos({ filas, costos, esDueno, busy, orden, onOrden, repon
               <tr key={p.id} data-fila={i} onClick={() => setSel(i)} onDoubleClick={() => esDueno && onEditar(p)}
                 className={`border-t border-teal-900/70 cursor-default ${p.activo ? "" : "opacity-50"}`}
                 style={i === sel ? { backgroundColor: `${BRAND.lime}1f` } : est === "negativo" ? { backgroundColor: "#f8717114" } : undefined}>
+                <td className="px-3 py-1.5 text-right tabular-nums text-slate-300 whitespace-nowrap">{p.numero ?? "—"}</td>
                 <td className="px-3 py-1.5 tabular-nums text-teal-500 whitespace-nowrap">{p.codigo || (talles.some((t) => t.codigo) ? "por talle" : "—")}</td>
                 <td className="px-3 py-1.5 text-slate-100">{p.nombre}{!p.activo && <span className="text-xs text-teal-500"> · no está a la venta</span>}{talles.length > 0 && <span className="block text-xs text-slate-400">{talles.map((t) => `${t.talle} ${t.stock}`).join(" · ")}</span>}</td>
                 <td className="px-3 py-1.5 text-teal-300">{p.rubro || "—"}</td>
@@ -20508,7 +20509,7 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
       )}
       {productos.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <input value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} placeholder="Buscar por nombre o código" aria-label="Buscar producto" className="flex-1 min-w-[12rem] px-3 py-2 rounded-lg border text-base" style={adminInput} />
+          <input value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} placeholder="Buscar por nombre, n.º o código" aria-label="Buscar producto" className="flex-1 min-w-[12rem] px-3 py-2 rounded-lg border text-base" style={adminInput} />
           {bajos > 0 && <button type="button" onClick={() => setSoloBajo(!soloBajo)} className={`px-3 py-1.5 rounded-full border text-sm ${soloBajo ? "border-amber-300 text-amber-300" : "border-teal-800 text-amber-200"}`}>{soloBajo ? "✓ " : ""}Stock bajo o sin stock ({bajos}){negativos > 0 ? ` · ${negativos} en negativo` : ""}</button>}
           {esCompu && (
             <div className="flex rounded-lg border border-teal-800 p-0.5" role="radiogroup" aria-label="Vista">
@@ -20543,6 +20544,7 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
                   <span className="block text-xs text-teal-400">
                     {p.rubro && !rubro && <span className="text-teal-500">{p.rubro} · </span>}
                     {formatoPrecio(p.precio)} · {p.stock == null ? "no controla stock (Cocina)" : <span className={pocoStock(p) ? "text-amber-300" : ""}>quedan {p.stock}</span>}
+                    {p.numero != null && <span className="text-teal-600"> · n.º {p.numero}</span>}
                     {p.codigo && <span className="text-teal-600"> · código {p.codigo}</span>}
                   </span>
                   {talles.length > 0 && (
