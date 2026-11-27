@@ -21124,6 +21124,13 @@ function SmashPointAppInner() {
     supabaseRpc("mi_plan", {}, session.accessToken).then((rows) => setMisPlanes(rows || [])).catch(() => {});
   }, [session?.accessToken, session?.role]);
   useEffect(() => { recargarPlan(); }, [recargarPlan]);
+  // Los complejos se piden al abrir la página; al entrar al panel se vuelven a pedir, por si ese
+  // primer pedido falló (sin complejos el panel queda solo con Torneos y Caja). Si este también
+  // falla, se deja la lista que ya había.
+  useEffect(() => {
+    if (!session?.id || session.role === "creador") return;
+    supabaseTable("complejos?select=*").then((rows) => { if (Array.isArray(rows)) setComplejos(rows); }).catch(() => {});
+  }, [session?.id, session?.role]);
   const planCtx = useMemo(() => ({ filas: misPlanes, recargar: recargarPlan }), [misPlanes, recargarPlan]);
   const [saveNotice, setSaveNotice] = useState(null);
   const saver = useTournamentSaver(session, setTournaments, setSaveNotice);
