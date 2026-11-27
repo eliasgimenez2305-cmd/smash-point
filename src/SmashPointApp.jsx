@@ -14818,7 +14818,7 @@ const MEDIOS_COBRO = [["efectivo", "Efectivo"], ["transferencia", "Transferencia
 // Cuentas e inscripciones también aceptan débito (ver 20261029_cargar_a_turno.sql)
 // Inscripciones y cuentas de la cantina: también se pueden bonificar (quedan pagas sin entrar a la caja)
 const MEDIOS_CUENTA = [...MEDIOS_COBRO, ["debito", "Débito"], ["bonificado", "Bonificado"]];
-const medioCobroLabel = (m) => (m === "bonificado" ? "Bonificado" : MEDIOS_VENTA.find(([k]) => k === m)?.[1] || m);
+const medioCobroLabel = (m) => (m === "bonificado" ? "Bonificado" : m === "dividido" ? "Dividido" : MEDIOS_VENTA.find(([k]) => k === m)?.[1] || m);
 
 /* Precio por jugador de una categoría: el suyo o, si no tiene, el del torneo (null = sin precio) */
 function precioJugador(tournament, category) {
