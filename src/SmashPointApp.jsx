@@ -11987,7 +11987,7 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
 const HORAS_DEL_DIA = Array.from({ length: 48 }, (_, i) => etiquetaHora(i * PASO));
 // "Bonificado" deja el turno pagado sin plata: no entra a la caja (ver 20261054_dos_medios_y_bonificado.sql)
 const MEDIOS_PAGO = [["", "Sin cobrar"], ["efectivo", "Efectivo"], ["mercado_pago", "Mercado Pago"], ["transferencia", "Transferencia"], ["debito", "Débito"], ["bonificado", "Bonificado"]];
-const medioPagoLabel = (m) => (MEDIOS_PAGO.find(([k]) => k === (m || ""))?.[1]);
+const medioPagoLabel = (m) => (m === "dividido" ? "Dividido" : MEDIOS_PAGO.find(([k]) => k === (m || ""))?.[1]);
 // Los consumos (ventas) no se bonifican: tienen su propio descuento en el Mostrador
 const MEDIOS_CONSUMOS = MEDIOS_PAGO.filter(([k]) => k && k !== "bonificado");
 
@@ -12869,7 +12869,7 @@ function AgendaReservas({ complejoId, canchas: canchasBase, complejo = null, ven
                           <span className="block opacity-80">{rangoLabel(desde, hasta)}</span>
                           {r.tipo !== "bloqueo" && (
                             <span className="block opacity-80">
-                              {r.estado === "pendiente" ? "Pendiente" : r.no_vino ? "No vino" : r.medio_pago ? `✓ ${cobroTurnoLabel(r)}` : formatoPrecio(r.precio)}
+                              {r.estado === "pendiente" ? "Pendiente" : r.no_vino ? "No vino" : r.medio_pago ? `✓ ${cobroTurnoLabel(r)}` : r.partes ? `÷ ${r.partes} · ${formatoPrecio(r.precio) || "sin precio"}` : formatoPrecio(r.precio)}
                             </span>
                           )}
                         </button>
@@ -13201,6 +13201,175 @@ function PedidosPendientes({ complejoId, canchas, venueName, accessToken, versio
   );
 }
 
+/* Turno dividido entre los jugadores (ver 20261060_turno_dividido.sql): cada uno paga su parte de la
+   cancha más lo que consumió; lo compartido se divide entre los que lo tomaron. Cada uno paga cuando
+   quiere y con su medio. Lo usan el detalle del turno (Agenda) y "Cobrar turno" del Mostrador.
+   sinDividir: si el turno todavía no está dividido, muestra para elegir en cuántos. */
+const DIVIDIR_ERRORES = {
+  turno_dividido: "El turno está dividido: se cobra por jugador.",
+  division_con_pagos: "Ya pagó alguien: no se puede cambiar la cantidad de jugadores ni deshacer la división.",
+  monto_no_coincide: "Los pagos tienen que sumar justo lo que debe.",
+  nada_para_cobrar: "No debe nada.",
+  turno_invalido: "El turno ya no está confirmado.",
+};
+const dividirErrorText = (e) => DIVIDIR_ERRORES[e?.code] || DIVIDIR_ERRORES[e?.pgCode] || DIVIDIR_ERRORES[e?.message] || reservaErrorText(e);
+function DividirTurno({ reservaId, accessToken, esDueno = false, onChanged = () => {}, onCobrado = null, onDeshecho = null }) {
+  const [datos, setDatos] = useState(null);
+  const [cuantos, setCuantos] = useState(4);
+  const [cobrando, setCobrando] = useState(null); // n del jugador que está pagando
+  const [anulando, setAnulando] = useState(null);
+  const [nombrando, setNombrando] = useState(null); // { n, texto }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
+
+  const load = useCallback(async () => {
+    try { setDatos(await supabaseRpc("turno_dividido", { p_reserva: reservaId }, accessToken)); setError(""); }
+    catch (e) { setError(dividirErrorText(e)); }
+  }, [reservaId, accessToken]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn, okMsg) => {
+    setBusy(true); setError(""); setAviso("");
+    try { await fn(); await load(); await onChanged(); if (okMsg) setAviso(okMsg); return true; }
+    catch (e) { setError(dividirErrorText(e)); return false; }
+    finally { setBusy(false); }
+  };
+  const dividir = (n) => run(() => supabaseRpc("dividir_turno", { p_reserva: reservaId, p_partes: n }, accessToken));
+  const deshacer = () => run(() => supabaseRpc("deshacer_division", { p_reserva: reservaId }, accessToken)).then((ok) => { if (ok && onDeshecho) onDeshecho(); });
+  const nombreDe = (j) => j.nombre || `Jugador ${j.n}`;
+  const guardarNombre = () => {
+    const { n, texto } = nombrando;
+    setNombrando(null);
+    run(() => supabaseRpc("nombrar_parte", { p_reserva: reservaId, p_parte: n, p_nombre: texto, p_cuenta: null }, accessToken));
+  };
+  const cobrar = (j, pagos) => run(async () => {
+    await supabaseRpc("cobrar_parte_turno", { p_reserva: reservaId, p_parte: j.n, p_pagos: pagos }, accessToken);
+    setCobrando(null);
+  }, `${nombreDe(j)} pagó ${formatoPrecio(pagos.reduce((s, p) => s + p.monto, 0))}.`).then((ok) => { if (ok && onCobrado) onCobrado(); });
+  const anular = (j) => run(async () => { await supabaseRpc("anular_pagos_parte", { p_reserva: reservaId, p_parte: j.n }, accessToken); setAnulando(null); },
+    `Se anuló lo que pagó ${nombreDe(j)}.`);
+  // Tocar un jugador en un producto: si iba entre todos, pasa a ser solo de ese; si no, lo suma o lo
+  // saca (sin nadie vuelve a "entre todos")
+  const tocarItem = (it, n) => {
+    const todos = Array.from({ length: datos.partes }, (_, i) => i + 1);
+    const actual = it.partes || todos;
+    const nuevo = !it.partes ? [n] : actual.includes(n) ? actual.filter((x) => x !== n) : [...actual, n];
+    run(() => supabaseRpc("asignar_item_turno", { p_item: it.id, p_partes: nuevo.length ? nuevo : null }, accessToken));
+  };
+
+  if (datos === null) return error ? <p className="text-red-400 text-sm">{error}</p> : <p className="opacity-60 text-sm">Cargando…</p>;
+  if (datos.partes == null) {
+    return (
+      <div className="rounded-lg border border-teal-800 p-3 space-y-2 text-sm" style={F.body}>
+        <p className="text-teal-200">¿Entre cuántos se divide? Cada uno paga su parte de la cancha y lo que consumió.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {[2, 3, 4, 5, 6].map((n) => (
+            <button key={n} type="button" onClick={() => setCuantos(n)} className={`w-10 h-10 rounded-lg border font-semibold ${cuantos === n ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-200"}`}>{n}</button>
+          ))}
+          <button type="button" disabled={busy} onClick={() => dividir(cuantos)} className="px-4 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Dividir entre {cuantos}</button>
+        </div>
+        {error && <p className="text-red-400">{error}</p>}
+      </div>
+    );
+  }
+
+  const conPagos = datos.jugadores.some((j) => Number(j.cancha_pagado) + Number(j.consumos_pagado) > 0);
+  const totalDebe = datos.jugadores.reduce((s, j) => s + Number(j.debe), 0);
+  return (
+    <div className="space-y-3 text-sm" style={F.body}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="flex-1 text-xs uppercase tracking-wide text-teal-400">
+          Dividido entre {datos.partes}{datos.cancha_aparte ? " · la cancha ya estaba cobrada" : ""}
+        </p>
+        {totalDebe > 0 ? <span className="text-amber-300 font-semibold">Falta {formatoPrecio(totalDebe)}</span> : <span className="text-lime-400 font-semibold">✓ Pagaron todos</span>}
+      </div>
+      {!conPagos && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-teal-400">
+          Cambiar:
+          {[2, 3, 4, 5, 6].filter((n) => n !== datos.partes).map((n) => (
+            <button key={n} type="button" disabled={busy} onClick={() => dividir(n)} className="w-7 h-7 rounded border border-teal-800 text-teal-200">{n}</button>
+          ))}
+          <button type="button" disabled={busy} onClick={deshacer} className="ml-2 underline text-teal-300">No dividir</button>
+        </div>
+      )}
+
+      <ul className="rounded-lg border border-teal-800 divide-y divide-teal-900">
+        {datos.jugadores.map((j) => {
+          const debe = Number(j.debe);
+          const pagado = Number(j.cancha_pagado) + Number(j.consumos_pagado);
+          return (
+            <li key={j.n} className="px-3 py-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0" style={{ backgroundColor: `${BRAND.lime}26`, color: BRAND.lime }}>{j.n}</span>
+                {nombrando?.n === j.n ? (
+                  <input value={nombrando.texto} onChange={(e) => setNombrando({ ...nombrando, texto: e.target.value })} onBlur={guardarNombre}
+                    onKeyDown={(e) => { if (e.key === "Enter") guardarNombre(); if (e.key === "Escape") setNombrando(null); }}
+                    maxLength={40} placeholder={`Jugador ${j.n}`} aria-label={`Nombre del jugador ${j.n}`} className="flex-1 min-w-[8rem] px-2 py-1 rounded border text-base" style={adminInput} autoFocus />
+                ) : (
+                  <button type="button" onClick={() => setNombrando({ n: j.n, texto: j.nombre || "" })} className={`flex-1 min-w-[8rem] text-left ${j.nombre ? "text-slate-100" : "text-teal-300"}`} title={`Cambiar el nombre de ${nombreDe(j)}`}>
+                    {nombreDe(j)} <span className="text-xs text-teal-600">✎</span>
+                  </button>
+                )}
+                {debe > 0
+                  ? <span className="font-semibold tabular-nums text-slate-100">{formatoPrecio(debe)}</span>
+                  : <span className="text-lime-400 font-semibold">✓ Pagó{j.medios?.length ? ` · ${j.medios.map(medioCobroLabel).join(" + ")}` : ""}</span>}
+              </div>
+              <p className="text-xs text-teal-500 pl-8">
+                Cancha {formatoPrecio(j.cancha) || "$0"}{Number(j.consumos) > 0 ? ` + consumos ${formatoPrecio(j.consumos)}` : ""}
+                {pagado > 0 && debe > 0 ? ` · pagó ${formatoPrecio(pagado)}` : ""}
+              </p>
+              <div className="pl-8 flex flex-wrap items-center gap-3 text-xs">
+                {debe > 0 && cobrando !== j.n && (
+                  <button type="button" onClick={() => { setCobrando(j.n); setError(""); }} className="px-3 py-1.5 rounded-lg font-semibold text-sm" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar {formatoPrecio(debe)}</button>
+                )}
+                {esDueno && pagado > 0 && (anulando === j.n ? (
+                  <span className="text-red-300">¿Anular lo que pagó? <button type="button" disabled={busy} onClick={() => anular(j)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
+                ) : <button type="button" onClick={() => setAnulando(j.n)} className="text-red-400 underline">Anular pago</button>)}
+              </div>
+              {cobrando === j.n && (
+                <div className="pl-8">
+                  <PagosEditor key={`${j.n}|${debe}`} total={debe} medios={MEDIOS_VENTA} exacto textoGuardar={`Cobrar ${formatoPrecio(debe)}`} busy={busy}
+                    onGuardar={(pagos) => cobrar(j, pagos)} onCancelar={() => setCobrando(null)} />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {datos.items.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs uppercase tracking-wide text-teal-500">Consumos · tocá quiénes lo tomaron</p>
+          <ul className="rounded-lg border border-teal-900 divide-y divide-teal-900/70">
+            {datos.items.map((it) => (
+              <li key={it.id} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="flex-1 min-w-[8rem] text-slate-200">{it.cantidad} × {it.descripcion} <span className="text-teal-500 tabular-nums">{formatoPrecio(it.monto)}</span>
+                  <span className="block text-xs text-teal-600">{!it.partes ? "Entre todos" : it.partes.length === 1 ? `De ${nombreDe(datos.jugadores[it.partes[0] - 1])}` : `Entre ${it.partes.length}: ${formatoPrecio(Number(it.monto) / it.partes.length)} c/u`}</span>
+                </span>
+                <span className="flex gap-1">
+                  {datos.jugadores.map((j) => {
+                    const en = !it.partes || it.partes.includes(j.n);
+                    return (
+                      <button key={j.n} type="button" disabled={busy} onClick={() => tocarItem(it, j.n)} aria-pressed={!!it.partes && en} title={nombreDe(j)}
+                        className="w-8 h-8 rounded-full text-xs font-bold border disabled:opacity-60"
+                        style={!it.partes ? { borderColor: "#1f3a44", color: "#94a3b8" } : en ? { borderColor: BRAND.lime, color: "#14181f", backgroundColor: BRAND.lime } : { borderColor: "#1f3a44", color: "#64748b" }}>
+                        {j.n}
+                      </button>
+                    );
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {aviso && <p className="text-lime-400">{aviso}</p>}
+      {error && <p className="text-red-400">{error}</p>}
+    </div>
+  );
+}
+
 /* Detalle de un turno o bloqueo: cobro, "no vino", cancelar; confirmar o rechazar si está pendiente;
    bloquear al jugador si lo pidió online */
 function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null, reservas = [], fecha, venueName, accessToken, onClose, onChanged, rol = "dueno", verCuentas = true }) {
@@ -13261,6 +13430,7 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
   // Cobro de la cancha (uno o dos medios). Si es el primer cobro y hay consumos sin cobrar, van con el
   // primer medio que sea plata (los consumos no se bonifican). null: saca el cobro.
   const [cambiandoCobro, setCambiandoCobro] = useState(false);
+  const [dividiendo, setDividiendo] = useState(false); // eligiendo en cuántos dividir (todavía sin dividir)
   const cobro = (body) => run(async () => {
     const b = body || { medio_pago: null, medio_pago2: null, monto_pago2: null };
     await supabaseTable(`reservas?id=eq.${r.id}`, { method: "PATCH", body: b, accessToken, prefer: "return=minimal" });
@@ -13311,6 +13481,14 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
             )}
             {r.estado === "confirmada" && (
               <>
+                {r.tipo === "turno" && (r.partes || dividiendo) ? (
+                  <DividirTurno reservaId={r.id} accessToken={accessToken} esDueno={dueno} onChanged={async () => { await onChanged(); await cargarConsumos(); }} onDeshecho={() => setDividiendo(false)} />
+                ) : (<>
+                {r.tipo === "turno" && (!r.medio_pago || pendiente > 0) && (
+                  <button type="button" onClick={() => setDividiendo(true)} className="w-full px-3 py-2 rounded-lg border border-teal-700 text-teal-100 hover:border-lime-400">
+                    Dividir entre los jugadores <span className="text-xs text-teal-400">· cada uno paga su parte y lo que consumió</span>
+                  </button>
+                )}
                 <div>
                   <p className="text-xs text-teal-400 mb-1">Cobro de la cancha{!r.medio_pago && pendiente > 0 && r.precio != null ? ` · con los consumos: ${formatoPrecio(Number(r.precio) + pendiente)}` : ""}</p>
                   {r.medio_pago && !cambiandoCobro ? (
@@ -13341,6 +13519,7 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
                     {verCuentas && <button type="button" disabled={busy} onClick={pasarACuenta} className="text-xs text-cyan-300 underline">Pasar a la cuenta de {r.nombre}</button>}
                   </div>
                 )}
+                </>)}
                 {aviso && <p className="text-lime-400">{aviso}</p>}
                 <label className="flex items-center gap-2 text-teal-200">
                   <input type="checkbox" checked={r.no_vino} disabled={busy} onChange={(e) => patch({ no_vino: e.target.checked })} /> No vino
@@ -18804,10 +18983,14 @@ const ERRORES_COBRO_MOSTRADOR = {
   torneo_invalido: "No se encontró el torneo.",
   "42501": "No tenés permiso para cobrar inscripciones: pedile al dueño el permiso de torneos.",
 };
-function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglones, subtotal, items, onClose, onCobrado }) {
+function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglones, subtotal, items, onClose, onCobrado, onTicketCargado = () => {}, esDueno = false }) {
   const [tab, setTab] = useState("turno");
+  const [dividir, setDividir] = useState(false); // el turno elegido se cobra por jugador
+  const [versionDiv, setVersionDiv] = useState(0); // para recargar la división después de cargar el ticket
   const [turnos, setTurnos] = useState(null);
   const [turno, setTurno] = useState(null);
+  // Al recargar la lista, el turno elegido toma sus datos nuevos (si se dividió o se deshizo)
+  useEffect(() => { if (turnos) setTurno((t) => (t ? turnos.find((x) => x.id === t.id) || t : t)); }, [turnos]);
   const [buscar, setBuscar] = useState("");
   const [jugador, setJugador] = useState(null); // { t, c, pair, jugador, nombre, precio, pagado, cuenta: { id, saldo } | null }
   const [montoIns, setMontoIns] = useState("");
@@ -18821,10 +19004,14 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
     (async () => {
       try {
         const ts = (await supabaseRpc("turnos_para_cargar", { p_complejo: complejoId }, accessToken)) || [];
-        const precios = ts.length ? await supabaseTable(`reservas?id=in.(${ts.map((t) => t.id).join(",")})&select=id,precio,medio_pago`, { accessToken }) : [];
+        const precios = ts.length ? await supabaseTable(`reservas?id=in.(${ts.map((t) => t.id).join(",")})&select=id,precio,medio_pago,partes`, { accessToken }) : [];
+        // Divididos: lo que ya pagaron de la cancha los jugadores no se debe más
+        const divididos = precios.filter((p) => p.partes).map((p) => p.id);
+        const pagosCancha = divididos.length ? await supabaseTable(`turno_pagos?reserva_id=in.(${divididos.join(",")})&select=reserva_id,monto`, { accessToken }).catch(() => []) : [];
         setTurnos(ts.map((t) => {
           const x = precios.find((p) => p.id === t.id) || {};
-          return { ...t, cancha_monto: !x.medio_pago && Number(x.precio) > 0 ? Number(x.precio) : 0, pendiente: Number(t.pendiente) || 0 };
+          const yaPagado = pagosCancha.filter((p) => p.reserva_id === t.id).reduce((s, p) => s + Number(p.monto), 0);
+          return { ...t, partes: x.partes || null, cancha_monto: !x.medio_pago && Number(x.precio) > 0 ? Math.max(0, Number(x.precio) - yaPagado) : 0, pendiente: Number(t.pendiente) || 0 };
         }));
       } catch { setTurnos([]); setError("No se pudieron cargar los turnos de hoy."); }
     })();
@@ -18903,9 +19090,9 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
                 const nada = t.cancha_monto + t.pendiente === 0;
                 return (
                   <li key={t.id}>
-                    <button type="button" disabled={nada} onClick={() => setTurno(t)} className={`w-full text-left px-3 py-2 flex justify-between gap-2 disabled:opacity-40 ${turno?.id === t.id ? "bg-white/5" : "hover:bg-white/5"}`}>
+                    <button type="button" disabled={nada} onClick={() => { setTurno(t); setDividir(!!t.partes); setError(""); }} className={`w-full text-left px-3 py-2 flex justify-between gap-2 disabled:opacity-40 ${turno?.id === t.id ? "bg-white/5" : "hover:bg-white/5"}`}>
                       <span className="min-w-0"><span className="block truncate text-slate-100">{hora(t.inicio)} · {t.cancha} · {t.nombre}</span>
-                        <span className="block text-xs text-teal-500">{t.cancha_monto > 0 ? `Cancha ${formatoPrecio(t.cancha_monto)}` : "Cancha cobrada"}{t.pendiente > 0 ? ` · consumos ${formatoPrecio(t.pendiente)}` : ""}</span></span>
+                        <span className="block text-xs text-teal-500">{t.partes ? `Dividido entre ${t.partes}` : t.cancha_monto > 0 ? `Cancha ${formatoPrecio(t.cancha_monto)}` : "Cancha cobrada"}{t.pendiente > 0 ? ` · consumos ${formatoPrecio(t.pendiente)}` : ""}</span></span>
                       <span className="tabular-nums shrink-0">{nada ? "Al día" : formatoPrecio(t.cancha_monto + t.pendiente)}</span>
                     </button>
                   </li>
@@ -18947,6 +19134,30 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
           </div>
         )}
 
+        {tab === "turno" && turno && dividir ? (
+          <div className="space-y-3">
+            {renglones.length > 0 && (
+              <div className="rounded-lg border p-3 space-y-2" style={{ borderColor: "#f59e0b66" }}>
+                <p className="text-amber-200">El ticket tiene {formatoPrecio(subtotal)} en productos. Cargalo al turno para repartirlo entre los jugadores.</p>
+                <button type="button" disabled={busy} onClick={async () => {
+                  setBusy(true); setError("");
+                  try {
+                    await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: 0, p_cuenta: null, p_reserva: turno.id }, accessToken);
+                    onTicketCargado(); setVersionDiv((v) => v + 1);
+                  } catch (e) { setError(ventaErrorText(e)); } finally { setBusy(false); }
+                }} className="px-3 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cargar el ticket al turno</button>
+              </div>
+            )}
+            <DividirTurno key={`${turno.id}|${versionDiv}`} reservaId={turno.id} accessToken={accessToken} esDueno={esDueno} onChanged={() => setTurnos(null)}
+              onDeshecho={() => setDividir(false)} />
+            {!turno.partes && <button type="button" onClick={() => setDividir(false)} className="text-xs text-teal-400 underline">Volver: cobrar todo junto</button>}
+          </div>
+        ) : (<>
+        {tab === "turno" && turno && (
+          <button type="button" onClick={() => setDividir(true)} className="w-full px-3 py-2 rounded-lg border border-teal-700 text-teal-100 hover:border-lime-400">
+            Dividir entre los jugadores <span className="text-xs text-teal-400">· cada uno paga su parte y lo que consumió</span>
+          </button>
+        )}
         {(partes.length > 0 || renglones.length > 0) && (
           <div className="rounded-lg border border-teal-800 p-3 space-y-1">
             {partes.map(([l, m]) => <p key={l} className="flex justify-between"><span className="text-teal-300">{l}</span><span className="tabular-nums">{formatoPrecio(m)}</span></p>)}
@@ -18958,6 +19169,7 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
         {total > 0 && (
           <PagosEditor key={`${tab}|${total}`} total={total} medios={MEDIOS_VENTA} exacto textoGuardar={`Cobrar ${formatoPrecio(total)}`} busy={busy} onGuardar={cobrar} />
         )}
+        </>)}
         {error && <p className="text-red-400">{error}</p>}
       </div>
     </Modal>
@@ -19343,7 +19555,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </div>
         {cobrandoCuenta && (
           <CobrarTurnoInscripcion complejoId={complejoId} accessToken={accessToken} tournaments={tournaments} renglones={renglones} subtotal={subtotal}
-            items={() => itemsParaVender(carrito, sueltos)} onClose={() => setCobrandoCuenta(false)}
+            items={() => itemsParaVender(carrito, sueltos)} onClose={() => setCobrandoCuenta(false)} esDueno={esDueno} onTicketCargado={() => { vaciar(); load(); }}
             onCobrado={(texto) => { setCobrandoCuenta(false); setDividiendo(false); vaciar(); setCargarA("mostrador"); setDestino(null); setAviso({ texto, tono: "ok" }); load(); }} />
         )}
         {cargarA !== "mostrador" && (
