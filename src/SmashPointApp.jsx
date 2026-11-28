@@ -19522,6 +19522,43 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     if (hallado) { tocar(hallado.p, hallado.talle); setBuscar(""); return; }
     if (visibles.length === 1) { tocar(visibles[0]); setBuscar(""); }
   };
+  // Ingreso por código: apretar un número en cualquier parte del Mostrador abre un cuadro con ese
+  // número; Enter suma al ticket el producto con ese n.º interno o código de barras. Así también un
+  // lector de códigos funciona sin hacer clic en el buscador.
+  const [codigo, setCodigo] = useState(null); // null = cerrado
+  const [codigoError, setCodigoError] = useState("");
+  const codigoRef = useRef(null);
+  const halladoCodigo = codigo ? buscarPorCodigo(productos || [], codigo) : null;
+  const sumarPorCodigo = () => {
+    const c = (codigo || "").trim();
+    if (!c) return;
+    const h = buscarPorCodigo(productos || [], c);
+    if (!h) { setCodigoError(`No hay ningún producto con el código ${c}.`); codigoRef.current?.select(); return; }
+    setCodigo(null); setCodigoError("");
+    tocar(h.p, h.talle);
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target;
+      const escribiendo = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+      if (codigo === null) {
+        // Solo con el Mostrador a la vista (sin ventanas abiertas) y fuera de un campo
+        if (escribiendo || cobrandoCuenta || dividiendo || eligiendoTalle || document.querySelector('[role="dialog"]')) return;
+        if (/^[0-9]$/.test(e.key)) { e.preventDefault(); setCodigoError(""); setCodigo(e.key); }
+        return;
+      }
+      // Cuadro abierto: lo que llega antes de que el campo tome el foco (un lector escribe rápido) se suma igual
+      if (el === codigoRef.current) return;
+      if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); }
+      else if (e.key === "Escape") { setCodigo(null); setCodigoError(""); }
+      else if (e.key === "Backspace") { e.preventDefault(); setCodigo((c) => (c || "").slice(0, -1)); }
+      else if (e.key.length === 1) { e.preventDefault(); setCodigo((c) => `${c || ""}${e.key}`.slice(0, 40)); }
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
   const cambiar = (r, d) => {
     if (r.suelto != null) {
       setSueltos((l) => l.map((s, i) => (i === r.suelto ? { ...s, cantidad: Math.max(1, s.cantidad + d) } : s)));
@@ -19760,11 +19797,14 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
                       key={p.id}
                       type="button"
                       onClick={() => tocar(p)}
-                      aria-label={`${nombreLindo(p.nombre)}, ${formatoPrecio(p.precio)}, ${textoStock}${n > 0 ? `, ${n} en el ticket` : ""}`}
+                      aria-label={`${p.numero != null ? `Código ${p.numero}, ` : ""}${nombreLindo(p.nombre)}, ${formatoPrecio(p.precio)}, ${textoStock}${n > 0 ? `, ${n} en el ticket` : ""}`}
                       className={`relative text-left rounded-2xl border p-3.5 min-h-[8.5rem] flex flex-col transition ${agotado ? "opacity-50" : "hover:brightness-125"}`}
                       style={{ borderColor: n > 0 ? BRAND.lime : "#1f3a44", backgroundColor: n > 0 ? `${BRAND.lime}0d` : "rgba(15,30,38,0.7)" }}
                     >
-                      <RubroIcono rubro={p.rubro} icono={iconoDe(p.rubro)} />
+                      <span className="flex items-center gap-2">
+                        <RubroIcono rubro={p.rubro} icono={iconoDe(p.rubro)} />
+                        {p.numero != null && <span className="text-xs font-semibold tabular-nums text-slate-400" title="Código del producto: apretá el número y Enter para sumarlo">#{p.numero}</span>}
+                      </span>
                       {n > 0 && <span className="absolute top-3 right-3 min-w-[1.75rem] h-7 px-1.5 rounded-full text-sm font-bold flex items-center justify-center" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{n}</span>}
                       <span className="block mt-2 text-slate-100 font-semibold leading-snug line-clamp-2">{nombreLindo(p.nombre)}</span>
                       <span className="block mt-auto pt-1 text-base font-semibold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(p.precio) || "$0"}</span>
@@ -19795,6 +19835,22 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </div>
       )}
 
+      {codigo !== null && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.55)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) { setCodigo(null); setCodigoError(""); } }}>
+          <div role="dialog" aria-modal="true" aria-label="Sumar por código" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <label className="block text-sm text-slate-300" htmlFor="codigo-mostrador">Código del producto</label>
+            <input id="codigo-mostrador" ref={codigoRef} value={codigo} autoFocus inputMode="numeric" autoComplete="off"
+              onChange={(e) => { setCodigo(e.target.value.slice(0, 40)); setCodigoError(""); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); } if (e.key === "Escape") { setCodigo(null); setCodigoError(""); } }}
+              className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums tracking-wider" style={adminInput} />
+            {codigoError ? <p role="alert" className="text-amber-300 text-sm">{codigoError}</p>
+              : halladoCodigo ? <p className="text-sm text-slate-200">{nombreLindo(halladoCodigo.p.nombre)}{halladoCodigo.talle ? ` talle ${halladoCodigo.talle}` : ""} · <span style={{ color: BRAND.lime }}>{formatoPrecio(halladoCodigo.p.precio) || "$0"}</span></p>
+              : <p className="text-sm text-slate-500">Sin coincidencia todavía</p>}
+            <p className="text-xs text-slate-500">Enter suma al ticket · Esc cierra</p>
+          </div>
+        </div>
+      )}
       {eligiendoTalle && (
         <Modal title={`Talle · ${nombreLindo(eligiendoTalle.nombre)}`} onClose={() => setEligiendoTalle(null)}>
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 text-sm" style={F.body}>
