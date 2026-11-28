@@ -19529,11 +19529,31 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const [codigoError, setCodigoError] = useState("");
   const codigoRef = useRef(null);
   const halladoCodigo = codigo ? buscarPorCodigo(productos || [], codigo) : null;
+  // Sin stock (contando lo que ya está en el ticket): el aviso va en el mismo cuadro y no se carga.
+  // Con talles y sin talle elegido no se decide acá: se abre la elección de talle.
+  const faltaStock = (h) => {
+    const talles = tallesDe(h.p);
+    const nombre = `${nombreLindo(h.p.nombre)}${h.talle ? ` talle ${h.talle}` : ""}`;
+    let enElTicket;
+    let sin;
+    if (h.talle) {
+      enElTicket = carrito[claveTicket(h.p.id, h.talle)] || 0;
+      sin = Number(talles.find((t) => t.talle === h.talle)?.stock ?? 0) - enElTicket <= 0;
+    } else {
+      if (talles.length) return null;
+      enElTicket = enTicket(h.p);
+      sin = estadoStock(h.p, enElTicket).estado === "sin";
+    }
+    if (!sin) return null;
+    return enElTicket > 0 ? `No hay más stock de ${nombre}: ya están todos en el ticket. No se carga.` : `${nombre} no tiene stock: no se carga.`;
+  };
   const sumarPorCodigo = () => {
     const c = (codigo || "").trim();
     if (!c) return;
     const h = buscarPorCodigo(productos || [], c);
     if (!h) { setCodigoError(`No hay ningún producto con el código ${c}.`); codigoRef.current?.select(); return; }
+    const falta = faltaStock(h);
+    if (falta) { setCodigoError(falta); codigoRef.current?.select(); return; }
     setCodigo(null); setCodigoError("");
     tocar(h.p, h.talle);
   };
@@ -19845,7 +19865,8 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); } if (e.key === "Escape") { setCodigo(null); setCodigoError(""); } }}
               className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums tracking-wider" style={adminInput} />
             {codigoError ? <p role="alert" className="text-amber-300 text-sm">{codigoError}</p>
-              : halladoCodigo ? <p className="text-sm text-slate-200">{nombreLindo(halladoCodigo.p.nombre)}{halladoCodigo.talle ? ` talle ${halladoCodigo.talle}` : ""} · <span style={{ color: BRAND.lime }}>{formatoPrecio(halladoCodigo.p.precio) || "$0"}</span></p>
+              : halladoCodigo ? <p className="text-sm text-slate-200">{nombreLindo(halladoCodigo.p.nombre)}{halladoCodigo.talle ? ` talle ${halladoCodigo.talle}` : ""} · <span style={{ color: BRAND.lime }}>{formatoPrecio(halladoCodigo.p.precio) || "$0"}</span>
+                  {faltaStock(halladoCodigo) && <span className="text-red-400 font-semibold"> · Sin stock</span>}</p>
               : <p className="text-sm text-slate-500">Sin coincidencia todavía</p>}
             <p className="text-xs text-slate-500">Enter suma al ticket · Esc cierra</p>
           </div>
