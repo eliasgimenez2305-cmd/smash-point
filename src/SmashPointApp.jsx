@@ -11898,8 +11898,19 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
         <ProductosPanel complejos={complejosCantina} venues={venues} accessToken={organizer.accessToken} esDueno={!colaborador} />
       ) : seccion === "caja" && verCaja ? (
         <CajaLibro organizer={organizer} complejos={complejos} tournaments={tournaments} venues={venues} />
-      ) : seccion === "perfil" && !colaborador ? (
+      ) : seccion === "perfil" && !colaborador ? (() => {
+        // Dos columnas que crecen cada una por su lado (sin huecos): a la izquierda el perfil (datos y
+        // ficha del complejo), a la derecha los empleados. Sin empleados, la ficha va a la derecha.
+        const conEmpleados = funciones.cuentas && complejos.length > 0;
+        const fichas = funciones.reservas && complejos.map((c) => (
+          <div key={`ficha-${c.id}`} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
+            <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Ficha del complejo · {nombreComplejo(c.id)}</h2>
+            <FichaComplejoForm complejoId={c.id} nombre={nombreComplejo(c.id)} accessToken={organizer.accessToken} />
+          </div>
+        ));
+        return (
         <div className="grid gap-6 lg:grid-cols-2 items-start" style={F.body}>
+          <div className="space-y-6 min-w-0">
           <div className="rounded-xl border border-teal-800 p-4 space-y-3 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
             <h2 className="text-sm uppercase tracking-wide text-teal-400">Datos del organizador</h2>
             <div>
@@ -11915,20 +11926,20 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
               {perfilGuardado && <span className="text-sm text-lime-400">Guardado ✓</span>}
             </div>
           </div>
-          {funciones.reservas && complejos.map((c) => (
-            <div key={`ficha-${c.id}`} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
-              <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Ficha del complejo · {nombreComplejo(c.id)}</h2>
-              <FichaComplejoForm complejoId={c.id} nombre={nombreComplejo(c.id)} accessToken={organizer.accessToken} />
-            </div>
-          ))}
-          {funciones.cuentas && complejos.map((c) => (
+          {conEmpleados && fichas}
+          </div>
+          <div className="space-y-6 min-w-0">
+          {!conEmpleados && fichas}
+          {conEmpleados && complejos.map((c) => (
             <div key={c.id} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
               <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Empleados{complejos.length > 1 ? ` · ${nombreComplejo(c.id)}` : ""}</h2>
               <ColaboradoresConfig complejoId={c.id} modulos={c} accessToken={organizer.accessToken} />
             </div>
           ))}
+          </div>
         </div>
-      ) : (seccion === "reservas" || !verTorneos) && verReservas ? (
+        );
+      })() : (seccion === "reservas" || !verTorneos) && verReservas ? (
         <ReservasPanel complejos={complejosReservas} venues={venues} accessToken={organizer.accessToken} rol={colaborador ? "colaborador" : "dueno"} permisos={permisos} />
       ) : !verTorneos ? (
         <p className="text-sm text-teal-300" style={F.body}>{verConsumos ? "" : "El dueño todavía no te dio permisos. Pedile que te habilite lo que necesitás."}</p>
