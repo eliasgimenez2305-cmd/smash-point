@@ -24,7 +24,7 @@ import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
 import { TIPOS_MOVIMIENTO, ORIGENES_LIBRO, aCentavos, centavosATexto, resumenLibro, barrasPorCategoria, signoMovimiento, filtrarMovimientos, separarPagos } from "./caja.js";
-import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, esNumeroInterno, TALLES_SUGERIDOS } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, esNumeroInterno, cobroRapido as calcularCobroRapido, TALLES_SUGERIDOS } from "./mostrador.js";
 import { PASO, DURACIONES, etiquetaHora, horarioCancha, duracionesOfrecidas, precioDe, iniciosPosibles, sumarDias, instante, minutoEnGrilla, hoyArgentina, etiquetaFecha, ocupacion, motivoNoEntra, filasAgenda, fechasSemanales, leerPrecio, formatoPrecio, iniciosLibres, horariosConLibres, franjaDe, FRANJAS, precioDesde, rangoPeriodo, fechaArgentina, sumarMeses, etiquetaMes, agruparSeries, canchaDelDia } from "./reservas.js";
 
 /* ---------- Utilidades de datos ---------- */
@@ -19666,26 +19666,39 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     } catch (e) { setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
     finally { setBusy(false); }
   };
-  // F10: cobrar rápido. Pregunta cómo paga (1 a 4 un medio, 5 = otro: descuento, dos medios, a
-  // cuenta); con efectivo pide con cuánto paga para mostrar el vuelto. Cargado a Cancha o Cliente,
-  // F10 lo carga directo (no hay medio que elegir).
-  const [cobroRapido, setCobroRapido] = useState(null); // null | { paso: "medio" } | { paso: "efectivo", pagaCon }
-  const cobrarRapido = async (medio, pagaConTexto = "") => {
+  // F10: cobrar rápido. 1) Cómo paga (1 a 4 un medio, 5 = otro: descuento o a cuenta). 2) Cuánto paga
+  // con ese medio (ya viene el total: Enter). Con efectivo, si da más es "paga con" y muestra el vuelto.
+  // 3) Si paga menos, en qué paga el resto. Cargado a Cancha o Cliente, F10 lo carga directo.
+  // cobroRapido: null | { paso: "medio" } | { paso: "monto", medio, texto } | { paso: "resto", medio, monto }
+  const [cobroRapido, setCobroRapido] = useState(null);
+  const nombreMedio = (k) => MEDIOS_MOSTRADOR.find(([x]) => x === k)?.[1] || k;
+  const cuentaRapida = cobroRapido?.paso === "monto" ? calcularCobroRapido(subtotal, cobroRapido.medio, cobroRapido.texto.trim() ? leerPrecio(cobroRapido.texto) : null) : null;
+  const mediosResto = cobroRapido?.paso === "resto" ? MEDIOS_MOSTRADOR.filter(([k]) => k !== cobroRapido.medio) : [];
+  const cobrarRapido = async (pagos, vueltoRapido = null) => {
     setBusy(true);
     try {
       const r = await supabaseRpc("vender", {
         p_complejo: complejoId, p_items: itemsParaVender(carrito, sueltos),
-        p_pagos: [{ medio, monto: subtotal }], p_ajuste: 0, p_cuenta: null,
+        p_pagos: pagos, p_ajuste: 0, p_cuenta: null,
       }, accessToken);
       setCobroRapido(null);
-      vendido(r, medio === "efectivo" ? vueltoDe(leerPrecio(pagaConTexto), subtotal) : null);
+      vendido(r, vueltoRapido);
     } catch (e) { setCobroRapido(null); setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
     finally { setBusy(false); }
   };
   const elegirMedioRapido = (medio) => {
     if (medio === "otro") { setCobroRapido(null); setDividiendo(true); return; }
-    if (medio === "efectivo") { setCobroRapido({ paso: "efectivo", pagaCon: "" }); return; }
-    cobrarRapido(medio);
+    setCobroRapido({ paso: "monto", medio, texto: String(subtotal) });
+  };
+  // Enter en "cuánto paga": cobra si cubre el total; si falta, pregunta el medio del resto
+  const confirmarMontoRapido = () => {
+    if (!cuentaRapida || busy) return;
+    if (cuentaRapida.estado === "listo") cobrarRapido(cuentaRapida.pagos, cuentaRapida.vuelto);
+    else if (cuentaRapida.estado === "falta") setCobroRapido({ paso: "resto", medio: cobroRapido.medio, monto: cuentaRapida.pagos[0].monto });
+  };
+  const elegirMedioResto = (medio) => {
+    const { medio: primero, monto } = cobroRapido;
+    cobrarRapido([{ medio: primero, monto }, { medio, monto: subtotal - monto }]);
   };
   useEffect(() => {
     if (!productos) return undefined;
@@ -19700,11 +19713,19 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         return;
       }
       if (!cobroRapido || busy) return;
-      if (e.key === "Escape") { e.preventDefault(); setCobroRapido(cobroRapido.paso === "efectivo" ? { paso: "medio" } : null); return; }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setCobroRapido(cobroRapido.paso === "resto" ? { paso: "monto", medio: cobroRapido.medio, texto: String(cobroRapido.monto) }
+          : cobroRapido.paso === "monto" ? { paso: "medio" } : null);
+        return;
+      }
       if (cobroRapido.paso === "medio") {
         const i = Number(e.key);
         if (i >= 1 && i <= MEDIOS_MOSTRADOR.length) { e.preventDefault(); elegirMedioRapido(MEDIOS_MOSTRADOR[i - 1][0]); }
         else if (i === MEDIOS_MOSTRADOR.length + 1) { e.preventDefault(); elegirMedioRapido("otro"); }
+      } else if (cobroRapido.paso === "resto") {
+        const i = Number(e.key);
+        if (i >= 1 && i <= mediosResto.length) { e.preventDefault(); elegirMedioResto(mediosResto[i - 1][0]); }
       }
     };
     window.addEventListener("keydown", alTeclear);
@@ -19905,7 +19926,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
           onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setCobroRapido(null); }}>
           <div role="dialog" aria-modal="true" aria-label="Cobrar: cómo paga" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
             <div className="flex items-baseline justify-between gap-3">
-              <p className="text-slate-300">{cobroRapido.paso === "medio" ? "¿Cómo paga?" : "Efectivo"}</p>
+              <p className="text-slate-300">{cobroRapido.paso === "medio" ? "¿Cómo paga?" : cobroRapido.paso === "monto" ? nombreMedio(cobroRapido.medio) : `Faltan ${formatoPrecio(subtotal - cobroRapido.monto)}`}</p>
               <p className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</p>
             </div>
             {cobroRapido.paso === "medio" ? (
@@ -19918,26 +19939,41 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
                   </button>
                 ))}
               </div>
-            ) : (
+            ) : cobroRapido.paso === "monto" ? (
               <div className="space-y-2">
-                <label className="block text-sm text-slate-400" htmlFor="paga-con-rapido">Paga con (opcional, para el vuelto)</label>
-                <input id="paga-con-rapido" autoFocus inputMode="numeric" autoComplete="off" value={cobroRapido.pagaCon} placeholder={String(subtotal)}
-                  onChange={(e) => setCobroRapido({ ...cobroRapido, pagaCon: e.target.value })}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!busy) cobrarRapido("efectivo", cobroRapido.pagaCon); } }}
+                <label className="block text-sm text-slate-400" htmlFor="monto-rapido">
+                  ¿Cuánto paga con {nombreMedio(cobroRapido.medio)}?{cobroRapido.medio === "efectivo" ? " (si da más, sale el vuelto)" : ""}
+                </label>
+                <input id="monto-rapido" autoFocus onFocus={(e) => e.target.select()} inputMode="numeric" autoComplete="off" value={cobroRapido.texto}
+                  onChange={(e) => setCobroRapido({ ...cobroRapido, texto: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirmarMontoRapido(); } }}
                   className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums" style={adminInput} />
-                {(() => {
-                  const pc = leerPrecio(cobroRapido.pagaCon);
-                  if (!cobroRapido.pagaCon.trim()) return <p className="text-sm text-slate-500">Justo, sin vuelto</p>;
-                  if (pc == null || pc < subtotal) return <p className="text-sm text-amber-300">No alcanza: faltan {formatoPrecio(subtotal - (pc || 0))}</p>;
-                  return <p className="text-lg font-semibold text-slate-100">Vuelto {formatoPrecio(vueltoDe(pc, subtotal)) || "$0"}</p>;
-                })()}
-                <button type="button" disabled={busy || (cobroRapido.pagaCon.trim() !== "" && !(leerPrecio(cobroRapido.pagaCon) >= subtotal))} onClick={() => cobrarRapido("efectivo", cobroRapido.pagaCon)}
+                {cuentaRapida?.estado === "listo" && (cuentaRapida.vuelto
+                  ? <p className="text-lg font-semibold text-slate-100">Vuelto {formatoPrecio(cuentaRapida.vuelto)}</p>
+                  : <p className="text-sm text-slate-400">Paga todo con {nombreMedio(cobroRapido.medio)}</p>)}
+                {cuentaRapida?.estado === "falta" && <p className="text-sm text-amber-300">Faltan {formatoPrecio(cuentaRapida.falta)}: Enter para elegir cómo paga el resto</p>}
+                {cuentaRapida?.estado === "sobra" && <p role="alert" className="text-sm text-red-300">Con {nombreMedio(cobroRapido.medio)} no puede pagar más que el total.</p>}
+                {cuentaRapida?.estado === "invalido" && <p role="alert" className="text-sm text-red-300">Escribí cuánto paga.</p>}
+                <button type="button" disabled={busy || !cuentaRapida || cuentaRapida.estado === "sobra" || cuentaRapida.estado === "invalido"} onClick={confirmarMontoRapido}
                   className="w-full py-3 rounded-xl font-bold text-lg disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
-                  {busy ? "Guardando…" : `Cobrar ${formatoPrecio(subtotal) || "$0"} en efectivo`}
+                  {busy ? "Guardando…" : cuentaRapida?.estado === "falta" ? `Elegir medio para los ${formatoPrecio(cuentaRapida.falta)}` : `Cobrar ${formatoPrecio(subtotal) || "$0"}`}
                 </button>
               </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-sm text-slate-400">Pagó {formatoPrecio(cobroRapido.monto)} con {nombreMedio(cobroRapido.medio)}. ¿Cómo paga el resto?</p>
+                <div className="grid gap-2">
+                  {mediosResto.map(([k, l], i) => (
+                    <button key={k} type="button" disabled={busy} onClick={() => elegirMedioResto(k)} autoFocus={i === 0}
+                      className="flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-xl border border-teal-800 text-slate-100 hover:border-lime-400 focus:border-lime-400 outline-none disabled:opacity-50">
+                      <kbd className="w-7 h-7 shrink-0 rounded-lg border border-teal-700 text-sm font-bold flex items-center justify-center text-slate-300">{i + 1}</kbd>
+                      <span>{l}</span><span className="ml-auto tabular-nums text-slate-300">{formatoPrecio(subtotal - cobroRapido.monto)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
-            <p className="text-xs text-slate-500">{cobroRapido.paso === "medio" ? "Apretá el número del medio · Esc cierra" : "Enter cobra · Esc vuelve a los medios"}</p>
+            <p className="text-xs text-slate-500">{cobroRapido.paso === "medio" ? "Apretá el número del medio · Esc cierra" : cobroRapido.paso === "monto" ? "Enter sigue · Esc vuelve a los medios" : "Apretá el número del medio · Esc vuelve al monto"}</p>
           </div>
         </div>
       )}

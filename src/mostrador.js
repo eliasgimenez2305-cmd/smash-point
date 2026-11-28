@@ -45,6 +45,22 @@ export function vueltoDe(pagaCon, monto) {
   return p - monto;
 }
 
+/* Cobro rápido (F10): cuánto paga con el primer medio (montoPrimero, número o null = todo).
+   - efectivo: si da más, es "paga con" y hay vuelto; lo que se registra es el total.
+   - otro medio: no puede pasar el total.
+   - si da menos, falta el resto en otro medio.
+   Devuelve { estado: "listo" | "falta" | "sobra" | "invalido", pagos, falta, vuelto } */
+export function cobroRapido(total, medio, montoPrimero) {
+  const t = Number(total) || 0;
+  const monto = montoPrimero == null ? t : Number(montoPrimero);
+  if (!(monto > 0)) return { estado: "invalido", pagos: [], falta: t, vuelto: null };
+  if (monto >= t) {
+    if (monto > t && medio !== "efectivo") return { estado: "sobra", pagos: [], falta: 0, vuelto: null };
+    return { estado: "listo", pagos: [{ medio, monto: t }], falta: 0, vuelto: monto > t ? monto - t : null };
+  }
+  return { estado: "falta", pagos: [{ medio, monto }], falta: t - monto, vuelto: null };
+}
+
 /* Clave del ticket: el producto, o el producto y su talle ("id|M") */
 export const claveTicket = (productoId, talle = null) => (talle ? `${productoId}|${talle}` : productoId);
 export function deClave(clave) {

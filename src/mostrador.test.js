@@ -92,7 +92,7 @@ test("porcentaje con coma decimal: 12,5% es 12,5, no 125", () => {
   assert.equal(ajusteDe(10000, { modo: "%", valor: leerPorcentaje("12,5") }), -1250);
 });
 
-import { estadoFilaStock, planillaProductos, leerNumeroInterno } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, leerNumeroInterno, cobroRapido } from "./mostrador.js";
 
 test("estadoFilaStock: cocina, negativo, sin, poco y normal", () => {
   assert.equal(estadoFilaStock({ stock: null }), "cocina");
@@ -133,4 +133,14 @@ test("número interno: se busca exacto (12 o #12), en la planilla y con Enter en
   assert.equal(buscarPorCodigo(ps, "#12").p.id, "b");
   assert.equal(buscarPorCodigo(ps, "3").p.id, "c");
   assert.deepEqual(planillaProductos(ps, { col: "numero", asc: false }).map((p) => p.id), ["b", "c", "a"]);
+});
+
+test("cobro rápido (F10): todo, vuelto, falta el resto, no pasar el total", () => {
+  assert.deepEqual(cobroRapido(1500, "efectivo", null), { estado: "listo", pagos: [{ medio: "efectivo", monto: 1500 }], falta: 0, vuelto: null });
+  assert.deepEqual(cobroRapido(1500, "efectivo", 2000), { estado: "listo", pagos: [{ medio: "efectivo", monto: 1500 }], falta: 0, vuelto: 500 });
+  // Las ventas 69 y 70: pagaron $1.000 en efectivo de $1.500, faltan $500 en otro medio
+  assert.deepEqual(cobroRapido(1500, "efectivo", 1000), { estado: "falta", pagos: [{ medio: "efectivo", monto: 1000 }], falta: 500, vuelto: null });
+  assert.deepEqual(cobroRapido(1500, "transferencia", 750), { estado: "falta", pagos: [{ medio: "transferencia", monto: 750 }], falta: 750, vuelto: null });
+  assert.equal(cobroRapido(1500, "mercado_pago", 2000).estado, "sobra");
+  assert.equal(cobroRapido(1500, "debito", 0).estado, "invalido");
 });
