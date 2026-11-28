@@ -19527,35 +19527,46 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   // lector de códigos funciona sin hacer clic en el buscador.
   const [codigo, setCodigo] = useState(null); // null = cerrado
   const [codigoError, setCodigoError] = useState("");
+  const [codigoCant, setCodigoCant] = useState("1"); // cuántas unidades (Tab o * para pasar a la cantidad)
   const codigoRef = useRef(null);
+  const cantidadRef = useRef(null);
+  const cantidadCodigo = () => Math.min(999, Math.max(1, parseInt(codigoCant, 10) || 1));
+  const cerrarCodigo = () => { setCodigo(null); setCodigoError(""); setCodigoCant("1"); };
   const halladoCodigo = codigo ? buscarPorCodigo(productos || [], codigo) : null;
   // Sin stock (contando lo que ya está en el ticket): el aviso va en el mismo cuadro y no se carga.
   // Con talles y sin talle elegido no se decide acá: se abre la elección de talle.
-  const faltaStock = (h) => {
+  const faltaStock = (h, cant = 1) => {
     const talles = tallesDe(h.p);
     const nombre = `${nombreLindo(h.p.nombre)}${h.talle ? ` talle ${h.talle}` : ""}`;
     let enElTicket;
-    let sin;
+    let quedan;
     if (h.talle) {
       enElTicket = carrito[claveTicket(h.p.id, h.talle)] || 0;
-      sin = Number(talles.find((t) => t.talle === h.talle)?.stock ?? 0) - enElTicket <= 0;
+      quedan = Number(talles.find((t) => t.talle === h.talle)?.stock ?? 0) - enElTicket;
     } else {
       if (talles.length) return null;
+      if (h.p.stock == null) return null; // no controla stock (Cocina)
       enElTicket = enTicket(h.p);
-      sin = estadoStock(h.p, enElTicket).estado === "sin";
+      quedan = Number(h.p.stock) - enElTicket;
     }
-    if (!sin) return null;
-    return enElTicket > 0 ? `No hay más stock de ${nombre}: ya están todos en el ticket. No se carga.` : `${nombre} no tiene stock: no se carga.`;
+    if (quedan >= cant) return null;
+    if (quedan <= 0) return enElTicket > 0 ? `No hay más stock de ${nombre}: ya están todos en el ticket. No se carga.` : `${nombre} no tiene stock: no se carga.`;
+    return `De ${nombre} ${quedan === 1 ? "queda 1" : `quedan ${quedan}`}${enElTicket > 0 ? " (sin contar lo del ticket)" : ""}: no se pueden cargar ${cant}.`;
   };
   const sumarPorCodigo = () => {
     const c = (codigo || "").trim();
     if (!c) return;
     const h = buscarPorCodigo(productos || [], c);
     if (!h) { setCodigoError(`No hay ningún producto con el código ${c}.`); codigoRef.current?.select(); return; }
-    const falta = faltaStock(h);
-    if (falta) { setCodigoError(falta); codigoRef.current?.select(); return; }
-    setCodigo(null); setCodigoError("");
-    tocar(h.p, h.talle);
+    const cant = cantidadCodigo();
+    const falta = faltaStock(h, cant);
+    if (falta) { setCodigoError(falta); (cant > 1 ? cantidadRef : codigoRef).current?.select(); return; }
+    cerrarCodigo();
+    // Con talles y sin talle: se elige el talle (de a uno)
+    if (tallesDe(h.p).length > 0 && !h.talle) { tocar(h.p); return; }
+    const k = claveTicket(h.p.id, h.talle);
+    setCarrito((c) => ({ ...c, [k]: (c[k] || 0) + cant }));
+    setVacio(false);
   };
   useEffect(() => {
     if (!productos) return undefined;
@@ -19570,9 +19581,10 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         return;
       }
       // Cuadro abierto: lo que llega antes de que el campo tome el foco (un lector escribe rápido) se suma igual
-      if (el === codigoRef.current) return;
-      if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); }
-      else if (e.key === "Escape") { setCodigo(null); setCodigoError(""); }
+      if (el === codigoRef.current || el === cantidadRef.current) return;
+      if (e.key === "*") { e.preventDefault(); cantidadRef.current?.focus(); cantidadRef.current?.select(); }
+      else if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); }
+      else if (e.key === "Escape") { cerrarCodigo(); }
       else if (e.key === "Backspace") { e.preventDefault(); setCodigo((c) => (c || "").slice(0, -1)); }
       else if (e.key.length === 1) { e.preventDefault(); setCodigo((c) => `${c || ""}${e.key}`.slice(0, 40)); }
     };
@@ -19979,18 +19991,34 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       )}
       {codigo !== null && (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.55)" }}
-          onMouseDown={(e) => { if (e.target === e.currentTarget) { setCodigo(null); setCodigoError(""); } }}>
+          onMouseDown={(e) => { if (e.target === e.currentTarget) cerrarCodigo(); }}>
           <div role="dialog" aria-modal="true" aria-label="Sumar por código" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
-            <label className="block text-sm text-slate-300" htmlFor="codigo-mostrador">Código del producto</label>
-            <input id="codigo-mostrador" ref={codigoRef} value={codigo} autoFocus inputMode="numeric" autoComplete="off"
-              onChange={(e) => { setCodigo(e.target.value.slice(0, 40)); setCodigoError(""); }}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); } if (e.key === "Escape") { setCodigo(null); setCodigoError(""); } }}
-              className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums tracking-wider" style={adminInput} />
+            <div className="flex gap-2 items-end">
+              <div className="flex-1 min-w-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="codigo-mostrador">Código del producto</label>
+                <input id="codigo-mostrador" ref={codigoRef} value={codigo} autoFocus inputMode="numeric" autoComplete="off"
+                  onChange={(e) => { setCodigo(e.target.value.replace("*", "").slice(0, 40)); setCodigoError(""); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); }
+                    if (e.key === "Escape") cerrarCodigo();
+                    if (e.key === "*") { e.preventDefault(); cantidadRef.current?.focus(); cantidadRef.current?.select(); }
+                  }}
+                  className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums tracking-wider" style={adminInput} />
+              </div>
+              <div className="w-24 shrink-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="cantidad-mostrador">Cantidad</label>
+                <input id="cantidad-mostrador" ref={cantidadRef} value={codigoCant} inputMode="numeric" autoComplete="off"
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => { setCodigoCant(e.target.value.replace(/\D/g, "").slice(0, 3)); setCodigoError(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); } if (e.key === "Escape") cerrarCodigo(); }}
+                  className="w-full px-3 py-3 rounded-xl border text-2xl font-bold tabular-nums text-center" style={adminInput} />
+              </div>
+            </div>
             {codigoError ? <p role="alert" className="text-amber-300 text-sm">{codigoError}</p>
-              : halladoCodigo ? <p className="text-sm text-slate-200">{nombreLindo(halladoCodigo.p.nombre)}{halladoCodigo.talle ? ` talle ${halladoCodigo.talle}` : ""} · <span style={{ color: BRAND.lime }}>{formatoPrecio(halladoCodigo.p.precio) || "$0"}</span>
-                  {faltaStock(halladoCodigo) && <span className="text-red-400 font-semibold"> · Sin stock</span>}</p>
+              : halladoCodigo ? <p className="text-sm text-slate-200">{cantidadCodigo() > 1 ? `${cantidadCodigo()} × ` : ""}{nombreLindo(halladoCodigo.p.nombre)}{halladoCodigo.talle ? ` talle ${halladoCodigo.talle}` : ""} · <span style={{ color: BRAND.lime }}>{formatoPrecio(halladoCodigo.p.precio * cantidadCodigo()) || "$0"}</span>
+                  {faltaStock(halladoCodigo) ? <span className="text-red-400 font-semibold"> · Sin stock</span> : faltaStock(halladoCodigo, cantidadCodigo()) ? <span className="text-amber-300 font-semibold"> · No alcanza el stock</span> : null}</p>
               : <p className="text-sm text-slate-500">Sin coincidencia todavía</p>}
-            <p className="text-xs text-slate-500">Enter suma al ticket · Esc cierra</p>
+            <p className="text-xs text-slate-500">Enter suma al ticket · Tab o * para la cantidad · Esc cierra</p>
           </div>
         </div>
       )}
