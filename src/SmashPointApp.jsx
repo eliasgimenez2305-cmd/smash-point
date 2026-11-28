@@ -19422,6 +19422,23 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const [rubrosTabla, setRubrosTabla] = useState([]); // categorías del complejo, con orden e ícono
   const [eligiendoTalle, setEligiendoTalle] = useState(null); // producto con talles que se tocó
   const [topeGeneral, setTopeGeneral] = useState(null); // tope de fiado del complejo (null = sin tope)
+  // En la PC el ticket entra en lo que queda de pantalla desde donde arranca (al bajar se pega arriba
+  // y tiene más lugar): la lista de productos se desplaza adentro y el total y Cobrar quedan a la vista
+  const [altoTicket, setAltoTicket] = useState(null);
+  const hayProductos = productos !== null; // el ticket aparece cuando terminan de cargar: ahí se mide
+  useEffect(() => {
+    // Una medición liviana por evento; si el alto no cambia, React no vuelve a dibujar
+    const medir = () => {
+      const el = document.getElementById("ticket-mostrador");
+      if (!el || !window.matchMedia("(min-width: 1024px)").matches) { setAltoTicket(null); return; }
+      const arriba = Math.max(16, el.getBoundingClientRect().top);
+      setAltoTicket(Math.max(360, Math.floor(window.innerHeight - arriba - 16)));
+    };
+    medir();
+    window.addEventListener("scroll", medir, { passive: true });
+    window.addEventListener("resize", medir);
+    return () => { window.removeEventListener("scroll", medir); window.removeEventListener("resize", medir); };
+  }, [hayProductos]);
   useEffect(() => {
     setTopeGeneral(null);
     supabaseTable(`complejos?id=eq.${encodeURIComponent(complejoId)}&select=tope_fiado`).then(([c]) => setTopeGeneral(c?.tope_fiado != null ? Number(c.tope_fiado) : null)).catch(() => {});
@@ -19593,8 +19610,10 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     finally { setBusy(false); }
   };
 
+  // En la PC el ticket entra en la pantalla (altoTicket): la lista se desplaza adentro y el total y
+  // Cobrar quedan siempre a la vista. En el celular está la barra de abajo.
   const ticket = (
-    <div className="rounded-xl border border-teal-800 p-4 space-y-3" style={{ backgroundColor: "rgba(8,18,24,0.75)" }}>
+    <div className="rounded-xl border border-teal-800 p-4 space-y-3 lg:flex lg:flex-col lg:overflow-y-auto" style={{ backgroundColor: "rgba(8,18,24,0.75)", maxHeight: altoTicket ? `${altoTicket}px` : undefined }}>
       <button type="button" onClick={() => setCobrandoCuenta(true)} className="w-full py-2 rounded-lg border text-sm font-semibold" style={{ borderColor: `${BRAND.cyan}88`, color: BRAND.cyan }}>
         Cobrar turno o inscripción{renglones.length ? ` (+ ticket ${formatoPrecio(subtotal)})` : ""}
       </button>
@@ -19620,19 +19639,22 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         {renglones.length > 0 && <button type="button" onClick={vaciar} className="text-xs text-slate-400 hover:text-red-300">Vaciar</button>}
       </div>
       {renglones.length === 0 ? <p className="text-slate-400">Tocá los productos para sumarlos.</p> : (
-        <ul className="divide-y divide-teal-900">
+        <ul className="divide-y divide-teal-900 lg:flex-1 lg:min-h-[5.5rem] lg:overflow-y-auto lg:-mr-2 lg:pr-2" aria-label="Productos del ticket">
           {renglones.map((r) => (
-            <li key={r.key} className="py-2">
-              <div className="flex items-start gap-2">
-                <span className="flex-1 min-w-0 text-slate-100 leading-snug break-words">{r.descripcion}</span>
+            <li key={r.key} className="py-2 lg:py-1.5 lg:flex lg:items-center lg:gap-2">
+              {/* En la PC, un renglón por producto: nombre y precio, y al lado − cantidad + y quitar */}
+              <div className="flex items-start gap-2 lg:flex-1 lg:min-w-0 lg:items-center">
+                <span className="flex-1 min-w-0 text-slate-100 leading-snug break-words lg:truncate" title={r.descripcion}>{r.descripcion}</span>
                 <span className="font-semibold tabular-nums shrink-0" style={{ color: BRAND.lime }}>{formatoPrecio(r.precio * r.cantidad) || "$0"}</span>
               </div>
-              <div className="flex items-center gap-1 mt-1">
+              <div className="flex items-center gap-1 mt-1 lg:mt-0 lg:shrink-0">
                 <button type="button" onClick={() => cambiar(r, -1)} disabled={r.cantidad <= 1} className="w-7 h-7 rounded-lg border border-teal-800 text-slate-200 disabled:opacity-30" aria-label={`Uno menos de ${r.descripcion}`}>−</button>
                 <span className="w-7 text-center tabular-nums text-slate-200">{r.cantidad}</span>
                 <button type="button" onClick={() => cambiar(r, 1)} className="w-7 h-7 rounded-lg border border-teal-800 text-slate-200" aria-label={`Uno más de ${r.descripcion}`}>+</button>
-                <span className="flex-1 text-xs text-slate-500 pl-2">{r.cantidad > 1 ? `${formatoPrecio(r.precio)} c/u` : ""}</span>
-                <button type="button" onClick={() => quitar(r)} className="text-xs text-slate-400 hover:text-red-300 px-1">Quitar</button>
+                <span className="flex-1 text-xs text-slate-500 pl-2 lg:hidden">{r.cantidad > 1 ? `${formatoPrecio(r.precio)} c/u` : ""}</span>
+                <button type="button" onClick={() => quitar(r)} className="text-xs text-slate-400 hover:text-red-300 px-1" aria-label={`Quitar ${r.descripcion}`}>
+                  <span className="lg:hidden">Quitar</span><span className="hidden lg:inline text-sm" aria-hidden="true">✕</span>
+                </button>
               </div>
             </li>
           ))}
