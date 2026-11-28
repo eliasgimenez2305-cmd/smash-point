@@ -61,6 +61,67 @@ export function cobroRapido(total, medio, montoPrimero) {
   return { estado: "falta", pagos: [{ medio, monto }], falta: t - monto, vuelto: null };
 }
 
+/* ---------- Búsqueda por palabras (F2 del Mostrador) ---------- */
+
+// Minúsculas, sin tildes ni signos: "Cerveza Quilmes 1L" → "cerveza quilmes 1l"
+const normalizarBusqueda = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9ñ]+/g, " ").trim();
+
+// Distancia de edición entre dos palabras cortas (cuántas letras hay que cambiar, sacar o poner)
+function distancia(a, b) {
+  const fila = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    let anterior = fila[0];
+    fila[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const guardado = fila[j];
+      fila[j] = Math.min(fila[j] + 1, fila[j - 1] + 1, anterior + (a[i - 1] === b[j - 1] ? 0 : 1));
+      anterior = guardado;
+    }
+  }
+  return fila[b.length];
+}
+
+// Qué tan bien una palabra buscada coincide con alguna palabra del nombre:
+// 0 = la palabra empieza así, 1 = parecida (una letra mal: "quilmez" → "quilmes"), null = no
+function coincidePalabra(buscada, palabras) {
+  if (palabras.some((w) => w.startsWith(buscada))) return 0;
+  if (buscada.length < 4) return null;
+  const tolera = buscada.length >= 8 ? 2 : 1;
+  const parecida = palabras.some((w) => {
+    if (w.length < 3) return false;
+    // contra el comienzo de la palabra, del mismo largo (más o menos una letra)
+    for (let largo = buscada.length - 1; largo <= buscada.length + 1; largo += 1) {
+      if (largo > 0 && largo <= w.length && distancia(buscada, w.slice(0, largo)) <= tolera) return true;
+    }
+    return false;
+  });
+  return parecida ? 1 : null;
+}
+
+/* Productos que coinciden con lo escrito, de más a menos parecido. Cada palabra escrita tiene que
+   estar en el nombre (al comienzo de alguna palabra, o con una letra mal). Primero los que empiezan
+   igual que lo escrito ("cerveza" → "Cerveza Quilmes…", "Cerveza Brahma…"), después los que tienen
+   todas las palabras, después los parecidos; a igual puntaje, por nombre. */
+export function buscarPorPalabras(productos, texto, max = 50) {
+  const q = normalizarBusqueda(texto);
+  if (!q) return [];
+  const buscadas = q.split(" ");
+  const res = [];
+  for (const p of productos) {
+    const nombre = normalizarBusqueda(p.nombre);
+    const palabras = nombre.split(" ");
+    let puntos = nombre.startsWith(q) ? 0 : 1;
+    let todas = true;
+    for (const b of buscadas) {
+      const c = coincidePalabra(b, palabras);
+      if (c == null) { todas = false; break; }
+      if (c === 1) puntos = 2;
+    }
+    if (todas) res.push({ p, puntos, nombre });
+  }
+  return res.sort((a, b) => a.puntos - b.puntos || a.nombre.localeCompare(b.nombre, "es")).slice(0, max).map((x) => x.p);
+}
+
 /* Clave del ticket: el producto, o el producto y su talle ("id|M") */
 export const claveTicket = (productoId, talle = null) => (talle ? `${productoId}|${talle}` : productoId);
 export function deClave(clave) {

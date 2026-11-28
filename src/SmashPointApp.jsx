@@ -24,7 +24,7 @@ import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
 import { TIPOS_MOVIMIENTO, ORIGENES_LIBRO, aCentavos, centavosATexto, resumenLibro, barrasPorCategoria, signoMovimiento, filtrarMovimientos, separarPagos } from "./caja.js";
-import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, esNumeroInterno, cobroRapido as calcularCobroRapido, TALLES_SUGERIDOS } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, esNumeroInterno, buscarPorPalabras, cobroRapido as calcularCobroRapido, TALLES_SUGERIDOS } from "./mostrador.js";
 import { PASO, DURACIONES, etiquetaHora, horarioCancha, duracionesOfrecidas, precioDe, iniciosPosibles, sumarDias, instante, minutoEnGrilla, hoyArgentina, etiquetaFecha, ocupacion, motivoNoEntra, filasAgenda, fechasSemanales, leerPrecio, formatoPrecio, iniciosLibres, horariosConLibres, franjaDe, FRANJAS, precioDesde, rangoPeriodo, fechaArgentina, sumarMeses, etiquetaMes, agruparSeries, canchaDelDia } from "./reservas.js";
 
 /* ---------- Utilidades de datos ---------- */
@@ -19562,12 +19562,50 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     const falta = faltaStock(h, cant);
     if (falta) { setCodigoError(falta); (cant > 1 ? cantidadRef : codigoRef).current?.select(); return; }
     cerrarCodigo();
-    // Con talles y sin talle: se elige el talle (de a uno)
+    cargarHallado(h, cant);
+  };
+  // Suma al ticket un producto (y talle) con su cantidad; con talles y sin talle elegido, se elige el talle
+  const cargarHallado = (h, cant) => {
     if (tallesDe(h.p).length > 0 && !h.talle) { tocar(h.p); return; }
     const k = claveTicket(h.p.id, h.talle);
     setCarrito((c) => ({ ...c, [k]: (c[k] || 0) + cant }));
     setVacio(false);
   };
+  // F2: buscar por palabras del nombre ("quilmez" trae las Quilmes; "cerveza", las que empiezan así).
+  // Flechas para elegir, Tab para la cantidad, Enter suma, Esc cierra.
+  const [buscadorF2, setBuscadorF2] = useState(null); // null | { texto, sel, cant, error }
+  const textoF2Ref = useRef(null);
+  const cantF2Ref = useRef(null);
+  const listaF2Ref = useRef(null);
+  const resultadosF2 = buscadorF2 ? buscarPorPalabras(productos || [], buscadorF2.texto) : [];
+  const elegidoF2 = buscadorF2 ? resultadosF2[Math.min(buscadorF2.sel, resultadosF2.length - 1)] : null;
+  const cantF2 = buscadorF2 ? Math.min(999, Math.max(1, parseInt(buscadorF2.cant, 10) || 1)) : 1;
+  useEffect(() => { listaF2Ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [buscadorF2?.sel, buscadorF2?.texto]);
+  const sumarF2 = (p = elegidoF2) => {
+    if (!p) return;
+    const falta = faltaStock({ p, talle: null }, cantF2);
+    if (falta) { setBuscadorF2((b) => ({ ...b, error: falta })); return; }
+    setBuscadorF2(null);
+    cargarHallado({ p, talle: null }, cantF2);
+  };
+  const teclaF2 = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setBuscadorF2((b) => ({ ...b, sel: Math.min(b.sel + 1, Math.max(0, resultadosF2.length - 1)), error: "" })); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setBuscadorF2((b) => ({ ...b, sel: Math.max(0, b.sel - 1), error: "" })); }
+    else if (e.key === "Enter") { e.preventDefault(); sumarF2(); }
+    else if (e.key === "Escape") { e.preventDefault(); setBuscadorF2(null); }
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.key !== "F2") return;
+      e.preventDefault();
+      if (buscadorF2) { textoF2Ref.current?.focus(); textoF2Ref.current?.select(); return; }
+      if (cobroRapido || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || document.querySelector('[role="dialog"]')) return;
+      setBuscadorF2({ texto: "", sel: 0, cant: "1", error: "" });
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
   useEffect(() => {
     if (!productos) return undefined;
     const alTeclear = (e) => {
@@ -19717,7 +19755,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     const alTeclear = (e) => {
       if (e.key === "F10") {
         e.preventDefault();
-        if (cobroRapido || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null) return;
+        if (cobroRapido || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || buscadorF2) return;
         if (renglones.length === 0) { setVacio(true); return; }
         if (cargarA !== "mostrador") { cobrar(); return; }
         if (subtotal <= 0) { cobrar(); return; }
@@ -19842,7 +19880,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {renglones.length > 0 && cargarA === "mostrador" && (
         <button type="button" onClick={() => setDividiendo(true)} className="block mx-auto text-xs text-slate-400 hover:text-slate-200 underline">Descuento, seña o a cuenta</button>
       )}
-      <p className="hidden lg:block text-center text-xs text-slate-500">Atajos: un número = código del producto · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F10</kbd> = cobrar</p>
+      <p className="hidden lg:block text-center text-xs text-slate-500">Atajos: un número = código del producto · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F2</kbd> = buscar · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F10</kbd> = cobrar</p>
     </div>
   );
 
@@ -19933,6 +19971,54 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </div>
       )}
 
+      {buscadorF2 && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setBuscadorF2(null); }}>
+          <div role="dialog" aria-modal="true" aria-label="Buscar artículo" className="w-full max-w-lg rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <div className="flex gap-2 items-end">
+              <div className="flex-1 min-w-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="buscar-f2">Buscar artículo</label>
+                <input id="buscar-f2" ref={textoF2Ref} value={buscadorF2.texto} autoFocus autoComplete="off" placeholder="Ej: quilmes, cerveza lata…"
+                  role="combobox" aria-expanded={resultadosF2.length > 0} aria-controls="resultados-f2" aria-activedescendant={elegidoF2 ? `f2-${elegidoF2.id}` : undefined}
+                  onChange={(e) => setBuscadorF2((b) => ({ ...b, texto: e.target.value, sel: 0, error: "" }))}
+                  onKeyDown={teclaF2}
+                  className="w-full px-4 py-3 rounded-xl border text-xl" style={adminInput} />
+              </div>
+              <div className="w-24 shrink-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="cantidad-f2">Cantidad</label>
+                <input id="cantidad-f2" ref={cantF2Ref} value={buscadorF2.cant} inputMode="numeric" autoComplete="off" onFocus={(e) => e.target.select()}
+                  onChange={(e) => setBuscadorF2((b) => ({ ...b, cant: e.target.value.replace(/\D/g, "").slice(0, 3), error: "" }))}
+                  onKeyDown={teclaF2}
+                  className="w-full px-3 py-3 rounded-xl border text-xl font-bold tabular-nums text-center" style={adminInput} />
+              </div>
+            </div>
+            {buscadorF2.texto.trim() === "" ? <p className="text-sm text-slate-500">Escribí una o más palabras del nombre.</p>
+              : resultadosF2.length === 0 ? <p className="text-sm text-amber-300">No hay artículos con «{buscadorF2.texto.trim()}».</p> : (
+              <ul id="resultados-f2" ref={listaF2Ref} role="listbox" aria-label="Resultados" className="max-h-[45vh] overflow-y-auto rounded-xl border border-teal-900 divide-y divide-teal-900/70">
+                {resultadosF2.map((p) => {
+                  const sel = p === elegidoF2;
+                  const st = estadoStock(p, enTicket(p));
+                  return (
+                    <li key={p.id} id={`f2-${p.id}`} role="option" aria-selected={sel}
+                      onMouseDown={(e) => e.preventDefault()} onClick={() => sumarF2(p)}
+                      className="flex items-center gap-3 px-3 py-2 cursor-pointer" style={sel ? { backgroundColor: `${BRAND.lime}1f` } : undefined}>
+                      <span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{p.numero != null ? `#${p.numero}` : ""}</span>
+                      <span className={`flex-1 min-w-0 truncate ${sel ? "text-slate-50 font-semibold" : "text-slate-200"}`}>{nombreLindo(p.nombre)}</span>
+                      <span className="text-xs shrink-0" style={{ color: st.estado === "sin" ? "#f87171" : st.estado === "poco" ? "#fbbf24" : "#64748b" }}>
+                        {st.estado === "cocina" ? "" : st.estado === "sin" ? "Sin stock" : `Stock ${st.quedan}`}
+                      </span>
+                      <span className="w-20 text-right shrink-0 font-semibold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(p.precio) || "$0"}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {buscadorF2.error && <p role="alert" className="text-sm text-amber-300">{buscadorF2.error}</p>}
+            {elegidoF2 && !buscadorF2.error && cantF2 > 1 && <p className="text-sm text-slate-300">{cantF2} × {nombreLindo(elegidoF2.nombre)} · <span style={{ color: BRAND.lime }}>{formatoPrecio(elegidoF2.precio * cantF2)}</span></p>}
+            <p className="text-xs text-slate-500">↑ ↓ elegir · Tab cantidad · Enter suma al ticket · Esc cierra</p>
+          </div>
+        </div>
+      )}
       {cobroRapido && (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
           onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setCobroRapido(null); }}>

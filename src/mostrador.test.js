@@ -92,7 +92,7 @@ test("porcentaje con coma decimal: 12,5% es 12,5, no 125", () => {
   assert.equal(ajusteDe(10000, { modo: "%", valor: leerPorcentaje("12,5") }), -1250);
 });
 
-import { estadoFilaStock, planillaProductos, leerNumeroInterno, cobroRapido } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, leerNumeroInterno, cobroRapido, buscarPorPalabras } from "./mostrador.js";
 
 test("estadoFilaStock: cocina, negativo, sin, poco y normal", () => {
   assert.equal(estadoFilaStock({ stock: null }), "cocina");
@@ -143,4 +143,23 @@ test("cobro rápido (F10): todo, vuelto, falta el resto, no pasar el total", () 
   assert.deepEqual(cobroRapido(1500, "transferencia", 750), { estado: "falta", pagos: [{ medio: "transferencia", monto: 750 }], falta: 750, vuelto: null });
   assert.equal(cobroRapido(1500, "mercado_pago", 2000).estado, "sobra");
   assert.equal(cobroRapido(1500, "debito", 0).estado, "invalido");
+});
+
+test("F2: búsqueda por palabras, con una letra mal y los que empiezan igual primero", () => {
+  const ps = ["Cerveza Quilmes Litro", "Cerveza Quilmes Lata", "Cerveza Brahma Lata", "Agua sin gas", "Fernet Branca", "Quilmes 0% (sin alcohol)"].map((nombre, i) => ({ id: String(i), nombre }));
+  const nombres = (t) => buscarPorPalabras(ps, t).map((p) => p.nombre);
+  // "Quilmez" (con z) trae las Quilmes
+  assert.deepEqual(nombres("Quilmez"), ["Cerveza Quilmes Lata", "Cerveza Quilmes Litro", "Quilmes 0% (sin alcohol)"]);
+  // bien escrito, primero el que empieza con "quilmes"
+  assert.deepEqual(nombres("quilmes"), ["Quilmes 0% (sin alcohol)", "Cerveza Quilmes Lata", "Cerveza Quilmes Litro"]);
+  // "cerveza" trae las que empiezan así
+  assert.deepEqual(nombres("cerveza"), ["Cerveza Brahma Lata", "Cerveza Quilmes Lata", "Cerveza Quilmes Litro"]);
+  // varias palabras: tienen que estar todas
+  assert.deepEqual(nombres("cerveza lata"), ["Cerveza Brahma Lata", "Cerveza Quilmes Lata"]);
+  assert.deepEqual(nombres("lata quil"), ["Cerveza Quilmes Lata"]);
+  // sin tildes ni mayúsculas, y "brama" (falta una letra) encuentra "Brahma"
+  assert.deepEqual(nombres("BRAMA"), ["Cerveza Brahma Lata"]);
+  // palabras cortas no se adivinan: "gs" no es "gas"
+  assert.deepEqual(nombres("gs"), []);
+  assert.deepEqual(nombres(""), []);
 });
