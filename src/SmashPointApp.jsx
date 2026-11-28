@@ -15233,7 +15233,9 @@ function CobrosPanel({ tournament, inscripciones = [], accessToken, organizerId,
 
   return (
     <div className="space-y-4 text-sm" style={F.body}>
-      {pagos !== null && <div className="grid grid-cols-3 gap-2">
+      {/* Los totales del torneo (cobrado, falta, total y por medio) son números del organizador: los
+          empleados no los ven; sí ven quién pagó y quién debe, y cuánto debe cada uno para cobrarle */}
+      {esDueno && pagos !== null && <div className="grid grid-cols-3 gap-2">
         {[["Cobrado", cobrado, BRAND.lime], ["Falta", falta, "#fbbf24"], ["Total", esperado, BRAND.cyan]].map(([l, v, color]) => (
           <div key={l} className="rounded-xl p-3 text-center" style={{ border: `1px solid ${color}55`, backgroundColor: "rgba(8,18,24,0.7)" }}>
             <p className="text-[11px] uppercase text-teal-400">{l}</p>
@@ -15241,7 +15243,7 @@ function CobrosPanel({ tournament, inscripciones = [], accessToken, organizerId,
           </div>
         ))}
       </div>}
-      {porMedio.length > 0 && <p className="text-xs text-teal-400">{porMedio.map(([l, v]) => `${l}: ${formatoPrecio(v)}`).join(" · ")}</p>}
+      {esDueno && porMedio.length > 0 && <p className="text-xs text-teal-400">{porMedio.map(([l, v]) => `${l}: ${formatoPrecio(v)}`).join(" · ")}</p>}
       {sinPrecio && <p className="text-xs text-amber-300">Hay categorías sin precio por jugador: se carga en Configuración → Categorías. Mientras tanto se pueden registrar pagos poniendo el monto.</p>}
 
       <div className="flex flex-wrap gap-2">
