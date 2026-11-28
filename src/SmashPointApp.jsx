@@ -19,6 +19,7 @@ import { courtVenueIndex, courtIsOpen, closedCourtSlots, courtsOfDay, matchesAtC
 import { duplicarTorneo, nombreSiguiente } from "./duplicar.js";
 import { claveEquipo, leerFixture, revisarFixture, todosContraTodos, armarSemis, cruceFinal } from "./liga.js";
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
+import { canchasTransmision } from "./transmision.js";
 import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope, movimientosProveedor } from "./cuentas.js";
 import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from "./planes.js";
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
@@ -4600,24 +4601,24 @@ function StreamLinksEditor({ tournament, date, courts, onSave }) {
   );
 }
 
-/* Recuadro "● TRANSMISION EN VIVO" de un día (vista pública): una cajita por cancha con su número, la
-   categoría del partido que se está jugando y "▶ ver" si tiene transmisión. Tocar la cancha baja a
-   su partido. Sale de los links de Horarios y de lo que el organizador marca "En cancha". */
+/* Recuadro "● TRANSMISIÓN EN VIVO" de un día (vista pública). Hoy: solo las canchas con un partido
+   en curso (lo que el organizador marca "En cancha") que tienen link de transmisión; si no hay
+   ninguna, no aparece. Días que vienen: no aparece. Días que pasaron: "GRABACIONES", las canchas con
+   link (el de Beelup puede quedar como grabación). Tocar la cancha baja a su partido. */
 function StreamLinks({ tournament, date, matches = [], courts = [], categoryColor = {}, onIrPartido }) {
   const delDia = tournament.streams?.[date] || {};
-  const conLink = Object.keys(delDia).filter((c) => linkValido(delDia[c])).map(Number);
-  if (conLink.length === 0) return null;
+  const links = Object.fromEntries(Object.keys(delDia).filter((c) => linkValido(delDia[c])).map((c) => [c, delDia[c]]));
   const enCancha = {};
   matches.forEach((m) => { if (m.liveStatus === "en_curso" && !m.placeholder && !matchIsPlayed(m, tournament.matchFormat)) enCancha[m.schedule.court] = m; });
-  const canchas = [...new Set([...conLink, ...Object.keys(enCancha).map(Number)])].sort((a, b) => a - b);
-  const total = Math.max(courts.length, canchas.length);
-  // "En vivo" solo el día de los partidos; otro día el link queda (puede ser la grabación)
-  const enVivo = date === todayISO() && tournamentStatusOf(tournament) !== STATUS.FINALIZADO;
+  const vista = canchasTransmision({ links, enCurso: enCancha, fecha: date, hoy: todayISO() });
+  if (!vista) return null;
+  const { canchas } = vista;
+  const enVivo = vista.modo === "vivo";
   return (
     <div className="mb-4 rounded-2xl p-3" style={{ ...F.body, backgroundColor: "#0f2a33", border: "1.5px solid #fb923c" }}>
       <div className="flex items-center justify-between gap-2 mb-2.5">
-        <span className="text-[15px]" style={{ ...F.display, color: "#fb923c" }}>{enVivo ? "● TRANSMISION EN VIVO" : "TRANSMISIONES"}</span>
-        <span className="text-xs shrink-0" style={{ color: "#a5d8e0" }}>{conLink.length} de {total} cancha{total !== 1 ? "s" : ""}</span>
+        <span className="text-[15px]" style={{ ...F.display, color: "#fb923c" }}>{enVivo ? "● TRANSMISIÓN EN VIVO" : "GRABACIONES"}</span>
+        <span className="text-xs shrink-0" style={{ color: "#a5d8e0" }}>{canchas.length} cancha{canchas.length !== 1 ? "s" : ""}{enVivo ? " en vivo" : ""}</span>
       </div>
       <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(canchas.length, 5)}, minmax(0, 1fr))` }}>
         {canchas.map((c) => {
@@ -4633,7 +4634,7 @@ function StreamLinks({ tournament, date, matches = [], courts = [], categoryColo
           );
         })}
       </div>
-      <p className="mt-2.5 text-xs" style={{ color: "#a5d8e0" }}>Tocá una cancha para ir a su partido. "▶ ver" abre la transmisión.</p>
+      <p className="mt-2.5 text-xs" style={{ color: "#a5d8e0" }}>{enVivo ? "Tocá una cancha para ir a su partido. \"▶ ver\" abre la transmisión." : "\"▶ ver\" abre la grabación de esa cancha."}</p>
     </div>
   );
 }
