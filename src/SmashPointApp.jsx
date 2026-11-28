@@ -19036,7 +19036,7 @@ const ERRORES_COBRO_MOSTRADOR = {
   torneo_invalido: "No se encontró el torneo.",
   "42501": "No tenés permiso para cobrar inscripciones: pedile al dueño el permiso de torneos.",
 };
-function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglones, subtotal, items, onClose, onCobrado, onTicketCargado = () => {}, esDueno = false }) {
+function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglones, subtotal, ajuste = 0, items, onClose, onCobrado, onTicketCargado = () => {}, esDueno = false }) {
   const [tab, setTab] = useState("turno");
   const [dividir, setDividir] = useState(false); // el turno elegido se cobra por jugador
   const [versionDiv, setVersionDiv] = useState(0); // para recargar la división después de cargar el ticket
@@ -19109,12 +19109,12 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
     try {
       if (tab === "turno") {
         // Lo del ticket se carga al turno y después se cobra todo junto
-        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: 0, p_cuenta: null, p_reserva: turno.id }, accessToken);
+        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: ajuste, p_cuenta: null, p_reserva: turno.id }, accessToken);
         await supabaseRpc("cobrar_turno_mostrador", { p_reserva: turno.id, p_pagos: pagos }, accessToken);
         onCobrado(`Cobrado el turno de ${turno.nombre} (${turno.cancha} · ${hora(turno.inicio)}): ${formatoPrecio(total)}.`);
       } else {
         const { parte, resto } = separarPagos(pagos, renglones.length ? subtotal : 0);
-        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: parte, p_ajuste: 0, p_cuenta: null }, accessToken);
+        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: parte, p_ajuste: ajuste, p_cuenta: null }, accessToken);
         await supabaseRpc("cobrar_jugador_mostrador", {
           p_torneo: jugador.t.id, p_categoria: jugador.c.id, p_pareja: jugador.pair.id, p_jugador: jugador.jugador,
           p_inscripcion: leerPrecio(montoIns) || 0, p_cuenta: jugador.cuenta && conCuenta ? jugador.cuenta.id : null,
@@ -19195,7 +19195,7 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
                 <button type="button" disabled={busy} onClick={async () => {
                   setBusy(true); setError("");
                   try {
-                    await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: 0, p_cuenta: null, p_reserva: turno.id }, accessToken);
+                    await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: ajuste, p_cuenta: null, p_reserva: turno.id }, accessToken);
                     onTicketCargado(); setVersionDiv((v) => v + 1);
                   } catch (e) { setError(ventaErrorText(e)); } finally { setBusy(false); }
                 }} className="px-3 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cargar el ticket al turno</button>
@@ -19493,12 +19493,16 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     ...sueltos.map((s, i) => ({ key: `s${i}`, suelto: i, descripcion: s.descripcion, precio: Number(s.precio), cantidad: s.cantidad })),
   ];
   const subtotal = subtotalDe(renglones);
+  // Descuento en el ticket (F4): en % o en $; vale para todos los cobros (botón, F10, Cargar a, turno)
+  const [descuentoTicket, setDescuentoTicket] = useState(null); // null | { modo: "%" | "$", valor }
+  const ajusteTicket = descuentoTicket ? ajusteDe(subtotal, { tipo: "descuento", modo: descuentoTicket.modo, valor: descuentoTicket.valor }) : 0;
+  const totalTicket = subtotal + ajusteTicket;
   // Cargar a: Cliente: cómo queda su cuenta con esta venta (el tope solo avisa, ver 20261056)
-  const chequeoTope = chequearTope({ debe: destino?.tipo === "cliente" ? destino.debe : 0, venta: subtotal, tope: destino?.tipo === "cliente" ? topeDe(destino.tope, topeGeneral) : null });
+  const chequeoTope = chequearTope({ debe: destino?.tipo === "cliente" ? destino.debe : 0, venta: totalTicket, tope: destino?.tipo === "cliente" ? topeDe(destino.tope, topeGeneral) : null });
   const cantidadTotal = renglones.reduce((s, r) => s + r.cantidad, 0);
   // Vuelto: solo si se paga todo en efectivo (un solo renglón)
   const todoEfectivo = filasPago.length === 1 && filasPago[0].medio === "efectivo";
-  const vuelto = todoEfectivo ? vueltoDe(leerPrecio(pagaCon), subtotal) : null;
+  const vuelto = todoEfectivo ? vueltoDe(leerPrecio(pagaCon), totalTicket) : null;
 
   // Tocar un producto: lo suma al ticket; si tiene talles, primero se elige el talle
   const tocar = (p, talle = null) => {
@@ -19571,6 +19575,27 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     setCarrito((c) => ({ ...c, [k]: (c[k] || 0) + cant }));
     setVacio(false);
   };
+  // F4: descuento en el ticket. Se escribe el número; % o $ cambian el modo (empieza en %); Enter aplica
+  const [descuentoF4, setDescuentoF4] = useState(null); // null | { modo, valor } mientras se edita
+  const previaF4 = descuentoF4 ? ajusteDe(subtotal, { tipo: "descuento", modo: descuentoF4.modo, valor: descuentoF4.modo === "%" ? leerPorcentaje(descuentoF4.valor) : leerPrecio(descuentoF4.valor) || 0 }) : 0;
+  const aplicarF4 = () => {
+    if (!descuentoF4) return;
+    const valor = descuentoF4.modo === "%" ? leerPorcentaje(descuentoF4.valor) : leerPrecio(descuentoF4.valor) || 0;
+    setDescuentoTicket(valor > 0 ? { modo: descuentoF4.modo, valor } : null);
+    setDescuentoF4(null);
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.key !== "F4") return;
+      e.preventDefault();
+      if (descuentoF4 || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || document.querySelector('[role="dialog"]')) return;
+      if (renglones.length === 0) { setVacio(true); return; }
+      setDescuentoF4(descuentoTicket ? { modo: descuentoTicket.modo, valor: String(descuentoTicket.valor) } : { modo: "%", valor: "" });
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
   // F2: buscar por palabras del nombre ("quilmez" trae las Quilmes; "cerveza", las que empiezan así).
   // Flechas para elegir, Tab para la cantidad, Enter suma, Esc cierra.
   const [buscadorF2, setBuscadorF2] = useState(null); // null | { texto, sel, cant, error }
@@ -19600,7 +19625,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       if (e.key !== "F2") return;
       e.preventDefault();
       if (buscadorF2) { textoF2Ref.current?.focus(); textoF2Ref.current?.select(); return; }
-      if (cobroRapido || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || document.querySelector('[role="dialog"]')) return;
+      if (cobroRapido || descuentoF4 || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || document.querySelector('[role="dialog"]')) return;
       setBuscadorF2({ texto: "", sel: 0, cant: "1", error: "" });
     };
     window.addEventListener("keydown", alTeclear);
@@ -19638,7 +19663,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     setCarrito((c) => ({ ...c, [r.key]: Math.max(0, (c[r.key] || 0) + d) }));
   };
   const quitar = (r) => (r.suelto != null ? setSueltos((l) => l.filter((_, i) => i !== r.suelto)) : setCarrito((c) => ({ ...c, [r.key]: 0 })));
-  const vaciar = () => { setCarrito({}); setSueltos([]); setPagaCon(""); };
+  const vaciar = () => { setCarrito({}); setSueltos([]); setPagaCon(""); setDescuentoTicket(null); };
   const agregarSuelto = () => {
     const precio = leerPrecio(suelto.precio);
     if (!suelto.descripcion.trim() || precio == null) return;
@@ -19658,7 +19683,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     try {
       const items = itemsParaVender(carrito, sueltos);
       if (destino.tipo === "cancha") {
-        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: 0, p_cuenta: null, p_reserva: destino.turno.id }, accessToken);
+        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: ajusteTicket, p_cuenta: null, p_reserva: destino.turno.id }, accessToken);
         const t = destino.turno;
         vendido(r);
         setAviso({ texto: `Cargado al turno de ${t.nombre} (${t.cancha} · ${hora(t.inicio)}): ${formatoPrecio(r.total) || "$0"}. Se cobra desde la agenda.`, tono: "ok" });
@@ -19691,7 +19716,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
             await supabaseTable("cuenta_jugadores", { method: "POST", body: { torneo_id: j.torneoId, categoria_id: j.categoriaId, pareja_id: j.parejaId, jugador: j.jugador, cuenta_id: cuentaId, complejo_id: complejoId }, accessToken, prefer: "return=minimal" });
           } catch (e) { if (e.pgCode !== "23505") sinVincular = true; }
         }
-        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: 0, p_cuenta: cuentaId }, accessToken);
+        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: ajusteTicket, p_cuenta: cuentaId }, accessToken);
         const nombre = destino.nombre;
         vendido(r);
         setAviso({
@@ -19710,7 +19735,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     try {
       const r = await supabaseRpc("vender", {
         p_complejo: complejoId, p_items: itemsParaVender(carrito, sueltos),
-        p_pagos: subtotal > 0 ? partes : [], p_ajuste: 0, p_cuenta: null,
+        p_pagos: totalTicket > 0 ? partes : [], p_ajuste: ajusteTicket, p_cuenta: null,
       }, accessToken);
       vendido(r, vuelto);
     } catch (e) { setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
@@ -19722,14 +19747,14 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   // cobroRapido: null | { paso: "medio" } | { paso: "monto", medio, texto } | { paso: "resto", medio, monto }
   const [cobroRapido, setCobroRapido] = useState(null);
   const nombreMedio = (k) => MEDIOS_MOSTRADOR.find(([x]) => x === k)?.[1] || k;
-  const cuentaRapida = cobroRapido?.paso === "monto" ? calcularCobroRapido(subtotal, cobroRapido.medio, cobroRapido.texto.trim() ? leerPrecio(cobroRapido.texto) : null) : null;
+  const cuentaRapida = cobroRapido?.paso === "monto" ? calcularCobroRapido(totalTicket, cobroRapido.medio, cobroRapido.texto.trim() ? leerPrecio(cobroRapido.texto) : null) : null;
   const mediosResto = cobroRapido?.paso === "resto" ? MEDIOS_MOSTRADOR.filter(([k]) => k !== cobroRapido.medio) : [];
   const cobrarRapido = async (pagos, vueltoRapido = null) => {
     setBusy(true);
     try {
       const r = await supabaseRpc("vender", {
         p_complejo: complejoId, p_items: itemsParaVender(carrito, sueltos),
-        p_pagos: pagos, p_ajuste: 0, p_cuenta: null,
+        p_pagos: pagos, p_ajuste: ajusteTicket, p_cuenta: null,
       }, accessToken);
       setCobroRapido(null);
       vendido(r, vueltoRapido);
@@ -19738,7 +19763,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   };
   const elegirMedioRapido = (medio) => {
     if (medio === "otro") { setCobroRapido(null); setDividiendo(true); return; }
-    setCobroRapido({ paso: "monto", medio, texto: String(subtotal) });
+    setCobroRapido({ paso: "monto", medio, texto: String(totalTicket) });
   };
   // Enter en "cuánto paga": cobra si cubre el total; si falta, pregunta el medio del resto
   const confirmarMontoRapido = () => {
@@ -19748,17 +19773,17 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   };
   const elegirMedioResto = (medio) => {
     const { medio: primero, monto } = cobroRapido;
-    cobrarRapido([{ medio: primero, monto }, { medio, monto: subtotal - monto }]);
+    cobrarRapido([{ medio: primero, monto }, { medio, monto: totalTicket - monto }]);
   };
   useEffect(() => {
     if (!productos) return undefined;
     const alTeclear = (e) => {
       if (e.key === "F10") {
         e.preventDefault();
-        if (cobroRapido || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || buscadorF2) return;
+        if (cobroRapido || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || buscadorF2 || descuentoF4) return;
         if (renglones.length === 0) { setVacio(true); return; }
         if (cargarA !== "mostrador") { cobrar(); return; }
-        if (subtotal <= 0) { cobrar(); return; }
+        if (totalTicket <= 0) { cobrar(); return; }
         setCobroRapido({ paso: "medio" });
         return;
       }
@@ -19787,7 +19812,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const ticket = (
     <div className="rounded-xl border border-teal-800 p-4 space-y-3 lg:flex lg:flex-col lg:overflow-y-auto" style={{ backgroundColor: "rgba(8,18,24,0.75)", maxHeight: altoTicket ? `${altoTicket}px` : undefined }}>
       <button type="button" onClick={() => setCobrandoCuenta(true)} className="w-full py-2 rounded-lg border text-sm font-semibold" style={{ borderColor: `${BRAND.cyan}88`, color: BRAND.cyan }}>
-        Cobrar turno o inscripción{renglones.length ? ` (+ ticket ${formatoPrecio(subtotal)})` : ""}
+        Cobrar turno o inscripción{renglones.length ? ` (+ ticket ${formatoPrecio(totalTicket)})` : ""}
       </button>
       <div className="space-y-2">
         <p className="text-sm text-slate-400">Cargar a</p>
@@ -19798,7 +19823,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
           ))}
         </div>
         {cobrandoCuenta && (
-          <CobrarTurnoInscripcion complejoId={complejoId} accessToken={accessToken} tournaments={tournaments} renglones={renglones} subtotal={subtotal}
+          <CobrarTurnoInscripcion complejoId={complejoId} accessToken={accessToken} tournaments={tournaments} renglones={renglones} subtotal={totalTicket} ajuste={ajusteTicket}
             items={() => itemsParaVender(carrito, sueltos)} onClose={() => setCobrandoCuenta(false)} esDueno={esDueno} onTicketCargado={() => { vaciar(); load(); }}
             onCobrado={(texto) => { setCobrandoCuenta(false); setDividiendo(false); vaciar(); setCargarA("mostrador"); setDestino(null); setAviso({ texto, tono: "ok" }); load(); }} />
         )}
@@ -19846,7 +19871,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-2 rounded-xl border border-teal-900 p-3 text-sm">
             <div><p className="text-xs text-slate-500">Ya debe</p><p className="tabular-nums" style={{ color: destino.debe > 0 ? "#f87171" : "#cbd5e1" }}>{formatoPrecio(destino.debe) || "$0"}</p></div>
-            <div><p className="text-xs text-slate-500">Esta venta</p><p className="tabular-nums text-slate-100">{formatoPrecio(subtotal) || "$0"}</p></div>
+            <div><p className="text-xs text-slate-500">Esta venta</p><p className="tabular-nums text-slate-100">{formatoPrecio(totalTicket) || "$0"}</p></div>
             <div><p className="text-xs text-slate-500">Quedaría</p><p className="tabular-nums" style={{ color: chequeoTope.pasa > 0 ? "#fbbf24" : "#e2e8f0" }}>{formatoPrecio(chequeoTope.quedaria) || "$0"}</p></div>
             <p className="col-span-3 text-xs text-slate-500">{chequeoTope.tope == null ? "Sin tope de fiado" : `Tope ${formatoPrecio(chequeoTope.tope) || "$0"}${destino.tope != null ? " (propio)" : ""}`}</p>
           </div>
@@ -19855,13 +19880,27 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
           )}
         </div>
       )}
-      <div className="flex items-baseline justify-between border-t border-teal-800 pt-3">
+      {ajusteTicket !== 0 && (
+        <div className="space-y-1 border-t border-teal-800 pt-3 text-sm">
+          <div className="flex justify-between text-slate-400"><span>Subtotal</span><span className="tabular-nums">{formatoPrecio(subtotal)}</span></div>
+          <div className="flex items-center justify-between gap-2 text-amber-200">
+            <button type="button" onClick={() => setDescuentoF4({ modo: descuentoTicket.modo, valor: String(descuentoTicket.valor) })} className="underline decoration-dotted" title="Cambiar el descuento (F4)">
+              Descuento{descuentoTicket.modo === "%" ? ` ${descuentoTicket.valor}%` : ""}
+            </button>
+            <span className="flex items-center gap-2">
+              <span className="tabular-nums">−{formatoPrecio(-ajusteTicket)}</span>
+              <button type="button" onClick={() => setDescuentoTicket(null)} className="text-slate-400 hover:text-red-300" aria-label="Quitar el descuento">✕</button>
+            </span>
+          </div>
+        </div>
+      )}
+      <div className={`flex items-baseline justify-between ${ajusteTicket !== 0 ? "" : "border-t border-teal-800 pt-3"}`}>
         <span className="text-slate-300">Total</span>
-        <span className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</span>
+        <span className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(totalTicket) || "$0"}</span>
       </div>
-      {cargarA === "mostrador" && subtotal > 0 ? (
+      {cargarA === "mostrador" && totalTicket > 0 ? (
         <>
-          <PagosEditor key={subtotal} total={subtotal} medios={MEDIOS_MOSTRADOR} exacto textoGuardar={`Cobrar ${formatoPrecio(subtotal)}`} busy={busy} onGuardar={cobrar} alCambiar={setFilasPago} />
+          <PagosEditor key={totalTicket} total={totalTicket} medios={MEDIOS_MOSTRADOR} exacto textoGuardar={`Cobrar ${formatoPrecio(totalTicket)}`} busy={busy} onGuardar={cobrar} alCambiar={setFilasPago} />
           {todoEfectivo && (
             <div className="flex flex-wrap items-center gap-2 text-slate-400">
               <span>Paga con</span>
@@ -19872,7 +19911,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </>
       ) : (
         <button type="button" disabled={busy} onClick={() => cobrar()} className="w-full py-3.5 rounded-xl font-bold text-lg disabled:opacity-60" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
-          {busy ? "Guardando…" : cargarA !== "mostrador" ? `${cargarA === "cancha" ? "Cargar al turno" : chequeoTope.pasa > 0 && renglones.length ? "Cargar igual" : "Cargar a la cuenta"}${renglones.length ? ` ${formatoPrecio(subtotal) || "$0"}` : ""}` : renglones.length === 0 ? "Cobrar" : `Cobrar ${formatoPrecio(subtotal) || "$0"}`}
+          {busy ? "Guardando…" : cargarA !== "mostrador" ? `${cargarA === "cancha" ? "Cargar al turno" : chequeoTope.pasa > 0 && renglones.length ? "Cargar igual" : "Cargar a la cuenta"}${renglones.length ? ` ${formatoPrecio(totalTicket) || "$0"}` : ""}` : renglones.length === 0 ? "Cobrar" : `Cobrar ${formatoPrecio(totalTicket) || "$0"}`}
         </button>
       )}
       {sinDestino && renglones.length > 0 && <p role="alert" className="text-center text-amber-300">{cargarA === "cancha" ? "Elegí a qué turno lo cargás." : "Elegí o escribí el cliente."}</p>}
@@ -19880,7 +19919,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {renglones.length > 0 && cargarA === "mostrador" && (
         <button type="button" onClick={() => setDividiendo(true)} className="block mx-auto text-xs text-slate-400 hover:text-slate-200 underline">Descuento, seña o a cuenta</button>
       )}
-      <p className="hidden lg:block text-center text-xs text-slate-500">Atajos: un número = código del producto · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F2</kbd> = buscar · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F10</kbd> = cobrar</p>
+      <p className="hidden lg:block text-center text-xs text-slate-500">Atajos: un número = código del producto · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F2</kbd> = buscar · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F4</kbd> = descuento · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F10</kbd> = cobrar</p>
     </div>
   );
 
@@ -19965,12 +20004,44 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 px-4 py-3 border-t border-teal-800 flex items-center gap-3" style={{ backgroundColor: "#071319" }}>
           <span className="flex-1 min-w-0">
             <span className="block text-xs text-slate-400">{cantidadTotal} producto{cantidadTotal === 1 ? "" : "s"}</span>
-            <span className="block text-lg font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</span>
+            <span className="block text-lg font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(totalTicket) || "$0"}</span>
           </span>
           <button type="button" onClick={() => document.getElementById("ticket-mostrador")?.scrollIntoView({ behavior: "smooth" })} className="px-6 py-3 rounded-lg font-bold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Ver ticket</button>
         </div>
       )}
 
+      {descuentoF4 && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setDescuentoF4(null); }}>
+          <div role="dialog" aria-modal="true" aria-label="Descuento en el ticket" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <label className="block text-sm text-slate-300" htmlFor="descuento-f4">Descuento en el ticket</label>
+            <div className="flex gap-2">
+              <input id="descuento-f4" autoFocus onFocus={(e) => e.target.select()} inputMode="decimal" autoComplete="off" value={descuentoF4.valor} placeholder="0"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v.includes("%")) setDescuentoF4((d) => ({ ...d, modo: "%", valor: v.replace(/[%$]/g, "") }));
+                  else if (v.includes("$")) setDescuentoF4((d) => ({ ...d, modo: "$", valor: v.replace(/[%$]/g, "") }));
+                  else setDescuentoF4((d) => ({ ...d, valor: v }));
+                }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); aplicarF4(); } if (e.key === "Escape") { e.preventDefault(); setDescuentoF4(null); } }}
+                className="flex-1 min-w-0 px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums" style={adminInput} />
+              {["%", "$"].map((x) => (
+                <button key={x} type="button" onClick={() => setDescuentoF4((d) => ({ ...d, modo: x }))} aria-pressed={descuentoF4.modo === x}
+                  className="w-14 rounded-xl border text-xl font-bold" style={descuentoF4.modo === x ? { borderColor: BRAND.lime, color: BRAND.lime, backgroundColor: `${BRAND.lime}14` } : { borderColor: "#1f3a44", color: "#94a3b8" }}>{x}</button>
+              ))}
+            </div>
+            <div className="space-y-1 text-sm">
+              <div className="flex justify-between text-slate-400"><span>Subtotal</span><span className="tabular-nums">{formatoPrecio(subtotal)}</span></div>
+              <div className="flex justify-between text-amber-200"><span>Descuento</span><span className="tabular-nums">{previaF4 ? `−${formatoPrecio(-previaF4)}` : "$0"}</span></div>
+              <div className="flex justify-between items-baseline border-t border-teal-800 pt-1"><span className="text-slate-200">Total</span><span className="text-2xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal + previaF4) || "$0"}</span></div>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={aplicarF4} className="flex-1 py-2.5 rounded-xl font-bold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{previaF4 ? "Aplicar descuento" : descuentoTicket ? "Quitar descuento" : "Sin descuento"}</button>
+            </div>
+            <p className="text-xs text-slate-500">Escribí el número · % o $ cambian el tipo · Enter aplica · Esc cierra</p>
+          </div>
+        </div>
+      )}
       {buscadorF2 && (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
           onMouseDown={(e) => { if (e.target === e.currentTarget) setBuscadorF2(null); }}>
@@ -20024,8 +20095,8 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
           onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setCobroRapido(null); }}>
           <div role="dialog" aria-modal="true" aria-label="Cobrar: cómo paga" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
             <div className="flex items-baseline justify-between gap-3">
-              <p className="text-slate-300">{cobroRapido.paso === "medio" ? "¿Cómo paga?" : cobroRapido.paso === "monto" ? nombreMedio(cobroRapido.medio) : `Faltan ${formatoPrecio(subtotal - cobroRapido.monto)}`}</p>
-              <p className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</p>
+              <p className="text-slate-300">{cobroRapido.paso === "medio" ? "¿Cómo paga?" : cobroRapido.paso === "monto" ? nombreMedio(cobroRapido.medio) : `Faltan ${formatoPrecio(totalTicket - cobroRapido.monto)}`}</p>
+              <p className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(totalTicket) || "$0"}</p>
             </div>
             {cobroRapido.paso === "medio" ? (
               <div className="grid gap-2">
@@ -20054,7 +20125,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
                 {cuentaRapida?.estado === "invalido" && <p role="alert" className="text-sm text-red-300">Escribí cuánto paga.</p>}
                 <button type="button" disabled={busy || !cuentaRapida || cuentaRapida.estado === "sobra" || cuentaRapida.estado === "invalido"} onClick={confirmarMontoRapido}
                   className="w-full py-3 rounded-xl font-bold text-lg disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
-                  {busy ? "Guardando…" : cuentaRapida?.estado === "falta" ? `Elegir medio para los ${formatoPrecio(cuentaRapida.falta)}` : `Cobrar ${formatoPrecio(subtotal) || "$0"}`}
+                  {busy ? "Guardando…" : cuentaRapida?.estado === "falta" ? `Elegir medio para los ${formatoPrecio(cuentaRapida.falta)}` : `Cobrar ${formatoPrecio(totalTicket) || "$0"}`}
                 </button>
               </div>
             ) : (
@@ -20065,7 +20136,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
                     <button key={k} type="button" disabled={busy} onClick={() => elegirMedioResto(k)} autoFocus={i === 0}
                       className="flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-xl border border-teal-800 text-slate-100 hover:border-lime-400 focus:border-lime-400 outline-none disabled:opacity-50">
                       <kbd className="w-7 h-7 shrink-0 rounded-lg border border-teal-700 text-sm font-bold flex items-center justify-center text-slate-300">{i + 1}</kbd>
-                      <span>{l}</span><span className="ml-auto tabular-nums text-slate-300">{formatoPrecio(subtotal - cobroRapido.monto)}</span>
+                      <span>{l}</span><span className="ml-auto tabular-nums text-slate-300">{formatoPrecio(totalTicket - cobroRapido.monto)}</span>
                     </button>
                   ))}
                 </div>
@@ -20128,6 +20199,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {dividiendo && (
         <CobrarVenta
           complejoId={complejoId} accessToken={accessToken} subtotal={subtotal}
+          ajusteInicial={descuentoTicket ? { tipo: "descuento", modo: descuentoTicket.modo, valor: String(descuentoTicket.valor) } : null}
           items={itemsParaVender(carrito, sueltos)}
           onClose={() => setDividiendo(false)} onVendido={(r) => vendido(r)}
         />
@@ -20138,8 +20210,8 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
 
 /* Cobrar el ticket: descuento o recargo, uno o varios medios de pago, vuelto, y lo que falte a
    cuenta de alguien (seña, cuotas) */
-function CobrarVenta({ complejoId, accessToken, subtotal, items, onClose, onVendido }) {
-  const [ajusteForm, setAjusteForm] = useState({ tipo: "descuento", modo: "%", valor: "" });
+function CobrarVenta({ complejoId, accessToken, subtotal, items, onClose, onVendido, ajusteInicial = null }) {
+  const [ajusteForm, setAjusteForm] = useState(ajusteInicial || { tipo: "descuento", modo: "%", valor: "" });
   const ajuste = ajusteDe(subtotal, { ...ajusteForm, valor: ajusteForm.modo === "%" ? leerPorcentaje(ajusteForm.valor) : leerPrecio(ajusteForm.valor) || 0 });
   const total = subtotal + ajuste;
   const [pagos, setPagos] = useState([{ medio: "efectivo", monto: String(subtotal) }]);
