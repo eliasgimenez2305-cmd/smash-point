@@ -19666,6 +19666,50 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     } catch (e) { setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
     finally { setBusy(false); }
   };
+  // F10: cobrar rápido. Pregunta cómo paga (1 a 4 un medio, 5 = otro: descuento, dos medios, a
+  // cuenta); con efectivo pide con cuánto paga para mostrar el vuelto. Cargado a Cancha o Cliente,
+  // F10 lo carga directo (no hay medio que elegir).
+  const [cobroRapido, setCobroRapido] = useState(null); // null | { paso: "medio" } | { paso: "efectivo", pagaCon }
+  const cobrarRapido = async (medio, pagaConTexto = "") => {
+    setBusy(true);
+    try {
+      const r = await supabaseRpc("vender", {
+        p_complejo: complejoId, p_items: itemsParaVender(carrito, sueltos),
+        p_pagos: [{ medio, monto: subtotal }], p_ajuste: 0, p_cuenta: null,
+      }, accessToken);
+      setCobroRapido(null);
+      vendido(r, medio === "efectivo" ? vueltoDe(leerPrecio(pagaConTexto), subtotal) : null);
+    } catch (e) { setCobroRapido(null); setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
+    finally { setBusy(false); }
+  };
+  const elegirMedioRapido = (medio) => {
+    if (medio === "otro") { setCobroRapido(null); setDividiendo(true); return; }
+    if (medio === "efectivo") { setCobroRapido({ paso: "efectivo", pagaCon: "" }); return; }
+    cobrarRapido(medio);
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.key === "F10") {
+        e.preventDefault();
+        if (cobroRapido || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null) return;
+        if (renglones.length === 0) { setVacio(true); return; }
+        if (cargarA !== "mostrador") { cobrar(); return; }
+        if (subtotal <= 0) { cobrar(); return; }
+        setCobroRapido({ paso: "medio" });
+        return;
+      }
+      if (!cobroRapido || busy) return;
+      if (e.key === "Escape") { e.preventDefault(); setCobroRapido(cobroRapido.paso === "efectivo" ? { paso: "medio" } : null); return; }
+      if (cobroRapido.paso === "medio") {
+        const i = Number(e.key);
+        if (i >= 1 && i <= MEDIOS_MOSTRADOR.length) { e.preventDefault(); elegirMedioRapido(MEDIOS_MOSTRADOR[i - 1][0]); }
+        else if (i === MEDIOS_MOSTRADOR.length + 1) { e.preventDefault(); elegirMedioRapido("otro"); }
+      }
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
 
   // En la PC el ticket entra en la pantalla (altoTicket): la lista se desplaza adentro y el total y
   // Cobrar quedan siempre a la vista. En el celular está la barra de abajo.
@@ -19765,6 +19809,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {renglones.length > 0 && cargarA === "mostrador" && (
         <button type="button" onClick={() => setDividiendo(true)} className="block mx-auto text-xs text-slate-400 hover:text-slate-200 underline">Descuento, seña o a cuenta</button>
       )}
+      <p className="hidden lg:block text-center text-xs text-slate-500">Atajos: un número = código del producto · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F10</kbd> = cobrar</p>
     </div>
   );
 
@@ -19855,6 +19900,47 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </div>
       )}
 
+      {cobroRapido && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setCobroRapido(null); }}>
+          <div role="dialog" aria-modal="true" aria-label="Cobrar: cómo paga" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-slate-300">{cobroRapido.paso === "medio" ? "¿Cómo paga?" : "Efectivo"}</p>
+              <p className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</p>
+            </div>
+            {cobroRapido.paso === "medio" ? (
+              <div className="grid gap-2">
+                {[...MEDIOS_MOSTRADOR, ["otro", "Otro: descuento, dos medios o a cuenta"]].map(([k, l], i) => (
+                  <button key={k} type="button" disabled={busy} onClick={() => elegirMedioRapido(k)} autoFocus={i === 0}
+                    className="flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-xl border border-teal-800 text-slate-100 hover:border-lime-400 focus:border-lime-400 outline-none disabled:opacity-50">
+                    <kbd className="w-7 h-7 shrink-0 rounded-lg border border-teal-700 text-sm font-bold flex items-center justify-center text-slate-300">{i + 1}</kbd>
+                    <span className={k === "otro" ? "text-sm text-slate-300" : ""}>{l}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <label className="block text-sm text-slate-400" htmlFor="paga-con-rapido">Paga con (opcional, para el vuelto)</label>
+                <input id="paga-con-rapido" autoFocus inputMode="numeric" autoComplete="off" value={cobroRapido.pagaCon} placeholder={String(subtotal)}
+                  onChange={(e) => setCobroRapido({ ...cobroRapido, pagaCon: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (!busy) cobrarRapido("efectivo", cobroRapido.pagaCon); } }}
+                  className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums" style={adminInput} />
+                {(() => {
+                  const pc = leerPrecio(cobroRapido.pagaCon);
+                  if (!cobroRapido.pagaCon.trim()) return <p className="text-sm text-slate-500">Justo, sin vuelto</p>;
+                  if (pc == null || pc < subtotal) return <p className="text-sm text-amber-300">No alcanza: faltan {formatoPrecio(subtotal - (pc || 0))}</p>;
+                  return <p className="text-lg font-semibold text-slate-100">Vuelto {formatoPrecio(vueltoDe(pc, subtotal)) || "$0"}</p>;
+                })()}
+                <button type="button" disabled={busy || (cobroRapido.pagaCon.trim() !== "" && !(leerPrecio(cobroRapido.pagaCon) >= subtotal))} onClick={() => cobrarRapido("efectivo", cobroRapido.pagaCon)}
+                  className="w-full py-3 rounded-xl font-bold text-lg disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
+                  {busy ? "Guardando…" : `Cobrar ${formatoPrecio(subtotal) || "$0"} en efectivo`}
+                </button>
+              </div>
+            )}
+            <p className="text-xs text-slate-500">{cobroRapido.paso === "medio" ? "Apretá el número del medio · Esc cierra" : "Enter cobra · Esc vuelve a los medios"}</p>
+          </div>
+        </div>
+      )}
       {codigo !== null && (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.55)" }}
           onMouseDown={(e) => { if (e.target === e.currentTarget) { setCodigo(null); setCodigoError(""); } }}>
