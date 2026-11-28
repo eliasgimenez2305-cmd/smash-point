@@ -17978,6 +17978,8 @@ function ReportesPanel({ organizer, complejos, complejosReservas, complejosCanti
             </div>
           </section>
 
+          <ReporteBonificado organizer={organizer} complejosReservas={complejosReservas} complejos={complejos} mesInicial={mes} />
+
           {datos.productos.length > 0 && (
             <section className="rounded-xl border border-teal-800 p-4 space-y-2" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -18002,6 +18004,144 @@ function ReportesPanel({ organizer, complejos, complejosReservas, complejosCanti
         </>
       )}
     </div>
+  );
+}
+
+/* Bonificado (ver 20261054_dos_medios_y_bonificado.sql): lo que se dio por pagado sin plata, por mes o
+   por día, dividido en Inscripciones (pagos de torneos), Turnos (la parte bonificada de cada turno),
+   Mostrador (pagos de cuentas de clientes de la cantina) y, si hay, Clases (cuotas). No es plata: por
+   eso no está en Ingresos. */
+function ReporteBonificado({ organizer, complejos, complejosReservas, mesInicial }) {
+  const accessToken = organizer.accessToken;
+  const hoy = hoyArgentina();
+  const [modo, setModo] = useState("mes"); // mes | dia
+  const [mes, setMes] = useState(mesInicial || hoy.slice(0, 7));
+  const [dia, setDia] = useState(hoy);
+  const [datos, setDatos] = useState(null);
+  const [error, setError] = useState("");
+  const [abierto, setAbierto] = useState(null); // grupo con el detalle abierto
+  useEffect(() => { if (mesInicial) setMes(mesInicial); }, [mesInicial]);
+  const lista = (cs) => cs.map((c) => encodeURIComponent(c.id)).join(",");
+  const idsTodos = lista(complejos);
+  const idsReservas = lista(complejosReservas);
+  const desde = modo === "mes" ? `${mes}-01` : dia;
+  const hasta = modo === "mes" ? sumarDias(`${sumarMeses(mes, 1)}-01`, -1) : dia;
+
+  useEffect(() => {
+    let vivo = true;
+    setDatos(null);
+    const enAr = (x) => encodeURIComponent(`${x}T00:00:00-03:00`);
+    const creado = `created_at=gte.${enAr(desde)}&created_at=lt.${enAr(sumarDias(hasta, 1))}`;
+    const nada = Promise.resolve([]);
+    const suave = (pr) => pr.catch(() => []);
+    Promise.all([
+      suave(traerTodo(`pagos_inscripcion?organizador_id=eq.${organizer.id}&medio=eq.bonificado&${creado}&select=monto,created_at,torneo_id,categoria_id,pareja_id,jugador&order=created_at.asc`, accessToken)),
+      idsReservas ? suave(traerTodo(`reservas?complejo_id=in.(${idsReservas})&tipo=in.(turno,clase)&estado=eq.confirmada&or=(medio_pago.eq.bonificado,medio_pago2.eq.bonificado)&fecha=gte.${desde}&fecha=lte.${hasta}&select=tipo,fecha,inicio,nombre,precio,medio_pago,medio_pago2,monto_pago2,cancha_id&order=fecha.asc,inicio.asc`, accessToken)) : nada,
+      idsTodos ? suave(traerTodo(`cuenta_pagos?complejo_id=in.(${idsTodos})&medio=eq.bonificado&${creado}&select=monto,created_at,cuenta_id&order=created_at.asc`, accessToken)) : nada,
+      idsReservas ? suave(traerTodo(`cuotas_alumnos?complejo_id=in.(${idsReservas})&medio=eq.bonificado&${creado}&select=monto,created_at,periodo,alumno_id&order=created_at.asc`, accessToken)) : nada,
+    ]).then(async ([ins, turnos, cuentas, cuotas]) => {
+      // Nombres: torneos y jugadores, canchas, cuentas y alumnos
+      const unicos = (xs) => [...new Set(xs.filter(Boolean))];
+      const torneoIds = unicos(ins.map((p) => p.torneo_id));
+      const cuentaIds = unicos(cuentas.map((p) => p.cuenta_id));
+      const alumnoIds = unicos(cuotas.map((q) => q.alumno_id));
+      const canchaIds = unicos(turnos.map((r) => r.cancha_id));
+      const [torneos, nombresCuentas, alumnos, canchas] = await Promise.all([
+        torneoIds.length ? suave(supabaseTable(`torneos?id=in.(${torneoIds.map(encodeURIComponent).join(",")})&select=id,datos`, { accessToken })) : nada,
+        cuentaIds.length ? suave(supabaseTable(`cuentas?id=in.(${cuentaIds.join(",")})&select=id,nombre`, { accessToken })) : nada,
+        alumnoIds.length ? suave(supabaseTable(`alumnos?id=in.(${alumnoIds.join(",")})&select=id,nombre`, { accessToken })) : nada,
+        canchaIds.length ? suave(supabaseTable(`canchas?id=in.(${canchaIds.join(",")})&select=id,nombre`, { accessToken })) : nada,
+      ]);
+      if (!vivo) return;
+      const fAr = (iso) => fechaArgentina(iso);
+      const hora = (iso) => new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
+      const jugador = (p) => {
+        const t = torneos.find((x) => x.id === p.torneo_id)?.datos;
+        const c = (t?.categories || []).find((x) => x.id === p.categoria_id);
+        const par = (c?.pairs || []).find((x) => x.id === p.pareja_id);
+        const nombre = c && par ? jugadoresDePareja(c, par).find((j) => j.jugador === p.jugador)?.nombre : null;
+        return { nombre: nombre || `Jugador ${p.jugador}`, detalle: [t?.name, c?.name].filter(Boolean).join(" · ") };
+      };
+      const grupos = [
+        { clave: "inscripciones", titulo: "Inscripciones", filas: ins.map((p) => ({ fecha: fAr(p.created_at), ...jugador(p), monto: Number(p.monto) })) },
+        { clave: "turnos", titulo: "Turnos", filas: turnos.filter((r) => r.tipo === "turno").map((r) => ({
+          fecha: r.fecha, nombre: r.nombre || "Sin nombre",
+          detalle: `${canchas.find((c) => c.id === r.cancha_id)?.nombre || "Cancha"} · ${hora(r.inicio)}${r.medio_pago === "bonificado" && !r.medio_pago2 ? " · todo bonificado" : " · una parte"}`,
+          monto: partesCobroTurno(r).filter((x) => x.medio === "bonificado").reduce((s, x) => s + x.monto, 0),
+        })) },
+        { clave: "mostrador", titulo: "Mostrador", nota: "Pagos de cuentas de clientes de la cantina", filas: cuentas.map((p) => ({ fecha: fAr(p.created_at), nombre: nombresCuentas.find((c) => c.id === p.cuenta_id)?.nombre || "Cuenta", detalle: `Cuenta · ${hora(p.created_at)}`, monto: Number(p.monto) })) },
+        { clave: "clases", titulo: "Clases", filas: [
+          ...cuotas.map((q) => ({ fecha: fAr(q.created_at), nombre: alumnos.find((a) => a.id === q.alumno_id)?.nombre || "Alumno", detalle: `Cuota ${etiquetaMes(q.periodo)}`, monto: Number(q.monto) })),
+          ...turnos.filter((r) => r.tipo === "clase").map((r) => ({ fecha: r.fecha, nombre: r.nombre || "Clase", detalle: `Clase · ${hora(r.inicio)}`, monto: partesCobroTurno(r).filter((x) => x.medio === "bonificado").reduce((s, x) => s + x.monto, 0) })),
+        ] },
+      ].map((g) => ({ ...g, filas: g.filas.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)), total: g.filas.reduce((s, x) => s + x.monto, 0) }));
+      setDatos(grupos);
+      setError("");
+    }).catch(() => { if (vivo) setError("No se pudo cargar lo bonificado."); });
+    return () => { vivo = false; };
+  }, [desde, hasta, organizer.id, accessToken, idsTodos, idsReservas]);
+
+  // Inscripciones, Turnos y Mostrador siempre; Clases solo si hay algo
+  const visibles = (datos || []).filter((g) => g.clave !== "clases" || g.filas.length > 0);
+  const total = visibles.reduce((s, g) => s + g.total, 0);
+  const diaCorto = (x) => `${x.slice(8, 10)}/${x.slice(5, 7)}`;
+  const chip = (activo) => `px-3 py-1 rounded-full border text-xs ${activo ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`;
+
+  return (
+    <section className="rounded-xl border border-teal-800 p-4 space-y-3" style={{ backgroundColor: "rgba(8,18,24,0.6)" }} aria-labelledby="titulo-bonificado">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="titulo-bonificado" className="flex-1 text-sm uppercase tracking-wide text-teal-400">Bonificado <span className="normal-case tracking-normal text-teal-600">· no es plata, no entra en Ingresos</span></h2>
+        <span className="flex gap-1">
+          <button type="button" onClick={() => setModo("mes")} className={chip(modo === "mes")} aria-pressed={modo === "mes"}>Mes</button>
+          <button type="button" onClick={() => setModo("dia")} className={chip(modo === "dia")} aria-pressed={modo === "dia"}>Día</button>
+        </span>
+        {modo === "mes" ? (
+          <span className="flex items-center gap-1">
+            <button type="button" onClick={() => setMes(sumarMeses(mes, -1))} className="px-2 py-0.5 rounded border border-teal-800 text-teal-300" aria-label="Mes anterior">‹</button>
+            <span className="min-w-[7.5rem] text-center text-teal-100 capitalize">{etiquetaMes(mes)}</span>
+            <button type="button" disabled={mes >= hoy.slice(0, 7)} onClick={() => setMes(sumarMeses(mes, 1))} className="px-2 py-0.5 rounded border border-teal-800 text-teal-300 disabled:opacity-30" aria-label="Mes siguiente">›</button>
+          </span>
+        ) : (
+          <input type="date" value={dia} max={hoy} onChange={(e) => e.target.value && setDia(e.target.value)} aria-label="Día" className="px-2 py-1 rounded border text-sm" style={adminInput} />
+        )}
+      </div>
+      {error && <p className="text-red-400">{error}</p>}
+      {datos === null ? (!error && <p className="opacity-60">Cargando…</p>) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <TarjetaResumen titulo="Total bonificado" tono="ambar" valor={formatoPrecio(total) || "$0"} detalle={modo === "mes" ? etiquetaMes(mes) : etiquetaFecha(dia)} />
+            {visibles.map((g) => (
+              <TarjetaResumen key={g.clave} titulo={g.titulo} tono="gris" valor={formatoPrecio(g.total) || "$0"} detalle={`${g.filas.length} ${g.filas.length === 1 ? "vez" : "veces"}`}
+                onClick={g.filas.length ? () => setAbierto(abierto === g.clave ? null : g.clave) : undefined} />
+            ))}
+          </div>
+          {total === 0 ? <p className="text-teal-500">No se bonificó nada {modo === "mes" ? "este mes" : "ese día"}.</p> : (
+            <div className="space-y-3">
+              {visibles.filter((g) => g.filas.length > 0).map((g) => (
+                <div key={g.clave} className="rounded-lg border border-teal-900">
+                  <button type="button" onClick={() => setAbierto(abierto === g.clave ? null : g.clave)} aria-expanded={abierto === g.clave}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/5">
+                    <span className="text-slate-100 font-semibold">{g.titulo}{g.nota && <span className="block text-xs font-normal text-teal-500">{g.nota}</span>}</span>
+                    <span className="flex items-center gap-2 tabular-nums text-amber-200">{formatoPrecio(g.total)} <span className="text-teal-500">{abierto === g.clave ? "▴" : "▾"}</span></span>
+                  </button>
+                  {abierto === g.clave && (
+                    <ul className="divide-y divide-teal-900/70 border-t border-teal-900">
+                      {g.filas.map((x, i) => (
+                        <li key={i} className="px-3 py-1.5 flex items-center gap-3">
+                          <span className="w-12 shrink-0 text-xs text-teal-500 tabular-nums">{diaCorto(x.fecha)}</span>
+                          <span className="flex-1 min-w-0"><span className="block truncate text-slate-100">{x.nombre}</span>{x.detalle && <span className="block truncate text-xs text-teal-500">{x.detalle}</span>}</span>
+                          <span className="tabular-nums text-amber-200 shrink-0">{formatoPrecio(x.monto)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
