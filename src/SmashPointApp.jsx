@@ -21,6 +21,7 @@ import { claveEquipo, leerFixture, revisarFixture, todosContraTodos, armarSemis,
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
 import { canchasTransmision } from "./transmision.js";
 import { usuarioEmpleado, mailDeEmpleado, esMailDeEmpleado, quienEs, problemaUsuario, claveSugerida } from "./empleados.js";
+import { crucesGrupo4, esCruceActual, puedeCambiarCruces, aplicarCruces } from "./grupos.js";
 import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope, movimientosProveedor } from "./cuentas.js";
 import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from "./planes.js";
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
@@ -14512,6 +14513,20 @@ function CategoryAdminView({ category, format, tournament, onUpdateCategory, onG
   const [swapA, setSwapA] = useState("");
   const [swapB, setSwapB] = useState("");
 
+  // Grupo de 4 con "Elegir cruces" abierto (los dos primeros partidos los elige el organizador; ver src/grupos.js)
+  const [crucesDe, setCrucesDe] = useState(null);
+  const duracionPartido = tournament.matchDurationMinutes || DEFAULT_MATCH_DURATION;
+  const nombrePareja = (id) => pairsById[id]?.name || "Pareja";
+  // Dos parejas sin ningún turno en común (según la disponibilidad que eligieron al anotarse)
+  const sinHorarioComun = (x, y) => !groupCombinedAvailability(tournament, category.id, [x, y])
+    .some((v) => dayEndMin(v) - timeToMinutes(v.from) >= duracionPartido);
+  // Parejas de un partido de grupo ya programado que no pueden en ese horario (mismo aviso que la grilla)
+  const fueraDeHorario = (m) => pairsOutsideAvailability(tournament, { ...m, categoryId: category.id, location: { type: "group" } });
+  const elegirCruces = (g, opcion) => {
+    onUpdateCategory({ ...category, groups: category.groups.map((x) => (x.id === g.id ? { ...x, matches: aplicarCruces(x.matches, opcion) } : x)) });
+    setCrucesDe(null);
+  };
+
   const [editingGroups, setEditingGroups] = useState(false);
   const [moveGroupPairId, setMoveGroupPairId] = useState("");
   const [moveGroupTargetId, setMoveGroupTargetId] = useState("");
@@ -14770,6 +14785,35 @@ function CategoryAdminView({ category, format, tournament, onUpdateCategory, onG
                   </label>
                 </div>
                 <div className="mb-4"><StandingsTable group={g} pairsById={pairsById} format={format} accentColor={color} highlightCount={groupQualifiersCount(g)} /></div>
+                {puedeCambiarCruces(g, matchHasScore) && (
+                  <div className="mb-4 text-xs" style={F.body}>
+                    <button type="button" onClick={() => setCrucesDe(crucesDe === g.id ? null : g.id)} className="text-teal-300 hover:text-lime-400 underline">
+                      {crucesDe === g.id ? "Cerrar cruces" : "Elegir cruces"}
+                    </button>
+                    {crucesDe === g.id && (
+                      <div className="mt-2 space-y-2">
+                        <p className="text-teal-500">Elegí quién juega contra quién en los dos primeros partidos. Los horarios que ya tienen se mantienen.</p>
+                        {crucesGrupo4(g.pairIds).map((op, i) => {
+                          const actual = esCruceActual(g.matches, op);
+                          const sinComun = op.filter(([x, y]) => sinHorarioComun(x, y));
+                          return (
+                            <button key={i} type="button" disabled={actual} onClick={() => elegirCruces(g, op)}
+                              className="w-full text-left rounded-lg border px-3 py-2 hover:border-lime-400 disabled:hover:border-current"
+                              style={{ borderColor: actual ? BRAND.lime : "#134e4a" }}>
+                              {op.map(([x, y]) => <span key={`${x}-${y}`} className="block text-teal-100">{nombrePareja(x)} vs {nombrePareja(y)}</span>)}
+                              {actual && <span className="block text-lime-400 mt-0.5">Es el cruce actual</span>}
+                              {sinComun.length > 0 && (
+                                <span className="block font-semibold mt-0.5" style={{ color: "#fbbf24" }}>
+                                  ⚠ Sin horario en común: {sinComun.map(([x, y]) => `${nombrePareja(x)} y ${nombrePareja(y)}`).join(" · ")}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="space-y-3">
                   {g.matches.map((m) => {
                     const stageLabel = groupMatchStageLabel(g, m);
@@ -14793,6 +14837,11 @@ function CategoryAdminView({ category, format, tournament, onUpdateCategory, onG
                             {hasResult && <span className="font-mono text-xs text-teal-300"><MatchResultLabel format={format} match={m} winnerIsA={winnerIsA} /></span>}
                             {m.schedule && <ScheduleLabel schedule={m.schedule} />}
                           </div>
+                          {m.schedule && !hasResult && fueraDeHorario(m).length > 0 && (
+                            <p className="text-[10px] font-semibold mt-0.5" style={{ ...F.body, color: "#fbbf24" }} title="Este horario está fuera de la disponibilidad que eligió la pareja al inscribirse">
+                              ⚠ Fuera de la disponibilidad de {fueraDeHorario(m).map(nombrePareja).join(" y ")}
+                            </p>
+                          )}
                         </div>
                         {editable && (
                           <div className="flex flex-col items-end gap-1">
