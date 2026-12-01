@@ -19,11 +19,13 @@ import { courtVenueIndex, courtIsOpen, closedCourtSlots, courtsOfDay, matchesAtC
 import { duplicarTorneo, nombreSiguiente } from "./duplicar.js";
 import { claveEquipo, leerFixture, revisarFixture, todosContraTodos, armarSemis, cruceFinal } from "./liga.js";
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
+import { canchasTransmision } from "./transmision.js";
+import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope, movimientosProveedor } from "./cuentas.js";
 import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from "./planes.js";
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
 import { ocupacionMes, sumarPorMes, rankingProductos } from "./reportes.js";
 import { TIPOS_MOVIMIENTO, ORIGENES_LIBRO, aCentavos, centavosATexto, resumenLibro, barrasPorCategoria, signoMovimiento, filtrarMovimientos, separarPagos } from "./caja.js";
-import { RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, TALLES_SUGERIDOS } from "./mostrador.js";
+import { estadoFilaStock, planillaProductos, RUBROS_SUGERIDOS, rubrosDe, subtotalDe, ajusteDe, leerPorcentaje, resumenPagos, vueltoDe, itemsParaVender, nombreLindo, estadoStock, masVendidos, minimoStock, claveTicket, deClave, tallesDe, buscarPorCodigo, esNumeroInterno, buscarPorPalabras, cobroRapido as calcularCobroRapido, TALLES_SUGERIDOS } from "./mostrador.js";
 import { PASO, DURACIONES, etiquetaHora, horarioCancha, duracionesOfrecidas, precioDe, iniciosPosibles, sumarDias, instante, minutoEnGrilla, hoyArgentina, etiquetaFecha, ocupacion, motivoNoEntra, filasAgenda, fechasSemanales, leerPrecio, formatoPrecio, iniciosLibres, horariosConLibres, franjaDe, FRANJAS, precioDesde, rangoPeriodo, fechaArgentina, sumarMeses, etiquetaMes, agruparSeries, canchaDelDia } from "./reservas.js";
 
 /* ---------- Utilidades de datos ---------- */
@@ -328,8 +330,8 @@ const RESERVA_ERRORES = {
   "23514": "Revisá los datos: hay alguno inválido.",
   "42501": "No tenés permiso para hacer eso.",
   turno_cobrado: "Ese turno ya está cobrado: solo el dueño puede sacarle el cobro, cambiarle el precio, cancelarlo o borrarlo.",
-  plan_vencido: "El plan está vencido: quedó en solo lectura. Escribinos a smashpoint.arg@gmail.com para renovarlo.",
-  tope_empleados: "Llegaste al tope de empleados de tu plan. Para sumar más, escribinos a smashpoint.arg@gmail.com.",
+  plan_vencido: "El plan está vencido: quedó en solo lectura. Escribinos a klubikapp@gmail.com para renovarlo.",
+  tope_empleados: "Llegaste al tope de empleados de tu plan. Para sumar más, escribinos a klubikapp@gmail.com.",
   funcion_apagada: "Esta función todavía no está habilitada.",
   falta_nombre: "Poné el nombre de quien reserva.",
   telefono_invalido: "Revisá el WhatsApp: número de Argentina con característica.",
@@ -2579,7 +2581,7 @@ function useBrandFonts() {
     const link = document.createElement("link");
     link.id = "sp-fonts";
     link.rel = "stylesheet";
-    link.href = "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Work+Sans:wght@400;500;600;700&display=swap";
+    link.href = "https://fonts.googleapis.com/css2?family=Archivo+Black&family=Montserrat:wght@800&family=Work+Sans:wght@400;500;600;700&display=swap";
     document.head.appendChild(link);
   }, []);
 }
@@ -2587,7 +2589,8 @@ function useBrandFonts() {
 const F = { display: { fontFamily: "'Archivo Black', sans-serif" }, body: { fontFamily: "'Work Sans', sans-serif" } };
 
 /* Colores de marca, tomados del logo */
-const BRAND = { bgStart: "#14181f", bgEnd: "#1b2027", lime: "#9fe022", limeText: "#14181f", ink: "#f2f5f8", cyan: "#22d3ee", logoLime: "#c1ef26" };
+const BRAND = { bgStart: "#14181f", bgEnd: "#1b2027", lime: "#9fe022", limeText: "#14181f", ink: "#f2f5f8", cyan: "#22d3ee", logoLime: "#aaf203" };
+const NOMBRE_APP = "KlubikApp";
 
 /* Fondo general: azul petróleo muy oscuro con un brillo suave arriba */
 const APP_BACKGROUND = "radial-gradient(120% 60% at 50% 0%, #0f2f3a 0%, #0b1c24 45%, #081218 100%)";
@@ -2611,17 +2614,22 @@ const COURT_FALLBACK_BACKGROUND = [
 
 /* ---------- Componentes chicos ---------- */
 
-/* Logo: la "S" con el trazo de la pelota (imagen con fondo transparente), del alto indicado. Con
-   withWordmark suma "SMASH POINT / EVENTOS DE PADEL" escrito como texto, para que se vea nítido
-   en cualquier tamaño. */
+/* Nombre escrito como en el logo: "Klubik" en blanco y "App" en verde, en texto para que se vea
+   nítido en cualquier tamaño */
+function Marca({ className = "" }) {
+  return <span className={`whitespace-nowrap ${className}`} style={{ fontFamily: "'Montserrat', 'Work Sans', sans-serif", fontWeight: 800, letterSpacing: "-0.01em" }}><span style={{ color: "#ffffff" }}>Klubik</span><span style={{ color: BRAND.logoLime }}>App</span></span>;
+}
+
+/* Logo: la "K" con la raqueta (imagen con fondo transparente), del alto indicado. Con withWordmark
+   suma el nombre abajo. */
 function Logo({ size = 40, withWordmark = false }) {
-  const mark = <img src={logoMarkUrl} alt="Smash Point" style={{ height: size, width: "auto" }} className="shrink-0" />;
+  const mark = <img src={logoMarkUrl} alt={NOMBRE_APP} style={{ height: size, width: "auto" }} className="shrink-0" />;
   if (!withWordmark) return mark;
   return (
     <div className="flex flex-col items-center">
       {mark}
-      <span className="mt-2 text-2xl" style={{ ...F.display, color: BRAND.logoLime, letterSpacing: "1px" }}>SMASH POINT</span>
-      <span className="text-[11px]" style={{ ...F.body, color: BRAND.logoLime, letterSpacing: "4px" }}>EVENTOS DE PADEL</span>
+      <Marca className="mt-2 text-3xl" />
+      <span className="mt-1 text-[11px]" style={{ ...F.body, color: BRAND.logoLime, letterSpacing: "4px" }}>TORNEOS · RESERVAS · CANTINA</span>
     </div>
   );
 }
@@ -2954,7 +2962,7 @@ function RegistrationSheet({ tournament, organizer, onClose, jugadorApi = null }
             <button type="submit" disabled={!ready || sending} className="w-full py-3.5 rounded-full font-semibold text-base disabled:opacity-40" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
               {sending ? "Enviando…" : "Enviar inscripción"}
             </button>
-            <p className="text-[11px] text-teal-600 text-center">{individual ? "Tu teléfono solo lo ven" : "Sus teléfonos solo los ven"} el organizador del torneo y Smash Point, para avisar{individual ? "te" : "les"} de {individual ? "tus" : "sus"} partidos.</p>
+            <p className="text-[11px] text-teal-600 text-center">{individual ? "Tu teléfono solo lo ven" : "Sus teléfonos solo los ven"} el organizador del torneo y KlubikApp, para avisar{individual ? "te" : "les"} de {individual ? "tus" : "sus"} partidos.</p>
           </form>
         )}
       </div>
@@ -4593,24 +4601,24 @@ function StreamLinksEditor({ tournament, date, courts, onSave }) {
   );
 }
 
-/* Recuadro "● TRANSMISION EN VIVO" de un día (vista pública): una cajita por cancha con su número, la
-   categoría del partido que se está jugando y "▶ ver" si tiene transmisión. Tocar la cancha baja a
-   su partido. Sale de los links de Horarios y de lo que el organizador marca "En cancha". */
+/* Recuadro "● TRANSMISIÓN EN VIVO" de un día (vista pública). Hoy: solo las canchas con un partido
+   en curso (lo que el organizador marca "En cancha") que tienen link de transmisión; si no hay
+   ninguna, no aparece. Días que vienen: no aparece. Días que pasaron: "GRABACIONES", las canchas con
+   link (el de Beelup puede quedar como grabación). Tocar la cancha baja a su partido. */
 function StreamLinks({ tournament, date, matches = [], courts = [], categoryColor = {}, onIrPartido }) {
   const delDia = tournament.streams?.[date] || {};
-  const conLink = Object.keys(delDia).filter((c) => linkValido(delDia[c])).map(Number);
-  if (conLink.length === 0) return null;
+  const links = Object.fromEntries(Object.keys(delDia).filter((c) => linkValido(delDia[c])).map((c) => [c, delDia[c]]));
   const enCancha = {};
   matches.forEach((m) => { if (m.liveStatus === "en_curso" && !m.placeholder && !matchIsPlayed(m, tournament.matchFormat)) enCancha[m.schedule.court] = m; });
-  const canchas = [...new Set([...conLink, ...Object.keys(enCancha).map(Number)])].sort((a, b) => a - b);
-  const total = Math.max(courts.length, canchas.length);
-  // "En vivo" solo el día de los partidos; otro día el link queda (puede ser la grabación)
-  const enVivo = date === todayISO() && tournamentStatusOf(tournament) !== STATUS.FINALIZADO;
+  const vista = canchasTransmision({ links, enCurso: enCancha, fecha: date, hoy: todayISO() });
+  if (!vista) return null;
+  const { canchas } = vista;
+  const enVivo = vista.modo === "vivo";
   return (
     <div className="mb-4 rounded-2xl p-3" style={{ ...F.body, backgroundColor: "#0f2a33", border: "1.5px solid #fb923c" }}>
       <div className="flex items-center justify-between gap-2 mb-2.5">
-        <span className="text-[15px]" style={{ ...F.display, color: "#fb923c" }}>{enVivo ? "● TRANSMISION EN VIVO" : "TRANSMISIONES"}</span>
-        <span className="text-xs shrink-0" style={{ color: "#a5d8e0" }}>{conLink.length} de {total} cancha{total !== 1 ? "s" : ""}</span>
+        <span className="text-[15px]" style={{ ...F.display, color: "#fb923c" }}>{enVivo ? "● TRANSMISIÓN EN VIVO" : "GRABACIONES"}</span>
+        <span className="text-xs shrink-0" style={{ color: "#a5d8e0" }}>{canchas.length} cancha{canchas.length !== 1 ? "s" : ""}{enVivo ? " en vivo" : ""}</span>
       </div>
       <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(canchas.length, 5)}, minmax(0, 1fr))` }}>
         {canchas.map((c) => {
@@ -4626,7 +4634,7 @@ function StreamLinks({ tournament, date, matches = [], courts = [], categoryColo
           );
         })}
       </div>
-      <p className="mt-2.5 text-xs" style={{ color: "#a5d8e0" }}>Tocá una cancha para ir a su partido. "▶ ver" abre la transmisión.</p>
+      <p className="mt-2.5 text-xs" style={{ color: "#a5d8e0" }}>{enVivo ? "Tocá una cancha para ir a su partido. \"▶ ver\" abre la transmisión." : "\"▶ ver\" abre la grabación de esa cancha."}</p>
     </div>
   );
 }
@@ -5897,7 +5905,7 @@ function ChevronCircle({ color }) {
 
 // Menú público: Inicio, todos los torneos, complejos, entrenamientos y las secciones para organizadores y complejos de la portada
 const PUBLIC_NAV = [["inicio", "Inicio"], ["todos", "Explorar"], ["canchas", "Complejos"], ["profes", "Entrenamientos"], ["para-organizadores", "Para organizadores"], ["para-complejos", "Para complejos"]];
-const CONTACT_EMAIL = "smashpoint.arg@gmail.com";
+const CONTACT_EMAIL = "klubikapp@gmail.com";
 
 /* Política de privacidad (se llega con #privacidad en la dirección). Ley 25.326 de Protección de
    los Datos Personales. Si cambia qué datos se guardan o con quién se comparten, actualizarla. */
@@ -5910,10 +5918,10 @@ function PrivacidadView({ onBack }) {
       <h1 className="text-xl sm:text-2xl uppercase mb-1" style={{ ...F.display, color: BRAND.ink }}>Política de privacidad</h1>
       <p className="text-xs text-teal-500 mb-4">Última actualización: {PRIVACIDAD_FECHA}</p>
 
-      <p>En Smash Point cuidamos tus datos personales. Acá te contamos qué datos guardamos, para qué los usamos, con quién los compartimos y cómo podés consultarlos, corregirlos o pedir que los borremos, según la Ley 25.326 de Protección de los Datos Personales.</p>
+      <p>En KlubikApp cuidamos tus datos personales. Acá te contamos qué datos guardamos, para qué los usamos, con quién los compartimos y cómo podés consultarlos, corregirlos o pedir que los borremos, según la Ley 25.326 de Protección de los Datos Personales.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Quién es responsable</h2>
-      <p>Smash Point (Gualeguaychú, Entre Ríos, Argentina). Para cualquier consulta sobre tus datos escribinos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-lime-400 underline">{CONTACT_EMAIL}</a>.</p>
+      <p>KlubikApp (Gualeguaychú, Entre Ríos, Argentina). Para cualquier consulta sobre tus datos escribinos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-lime-400 underline">{CONTACT_EMAIL}</a>.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Qué datos guardamos</h2>
       <ul className="list-disc pl-5 space-y-1">
@@ -5940,7 +5948,7 @@ function PrivacidadView({ onBack }) {
       </ul>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Cuánto tiempo los guardamos</h2>
-      <p>Mientras uses Smash Point. Las reservas y los resultados de torneos pueden quedar como historial (por ejemplo, para los rankings). Si pedís que borremos tu cuenta, borramos tus datos personales; en los torneos ya jugados puede quedar tu nombre como parte del resultado.</p>
+      <p>Mientras uses KlubikApp. Las reservas y los resultados de torneos pueden quedar como historial (por ejemplo, para los rankings). Si pedís que borremos tu cuenta, borramos tus datos personales; en los torneos ya jugados puede quedar tu nombre como parte del resultado.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Tus derechos</h2>
       <p>Podés pedir gratis acceso a tus datos, corregirlos o que los borremos, escribiéndonos a <a href={`mailto:${CONTACT_EMAIL}`} className="text-lime-400 underline">{CONTACT_EMAIL}</a>. Tu nombre, WhatsApp y fecha de nacimiento también los podés corregir vos desde "Mis reservas" → "Mis datos". Respondemos dentro de los plazos de la ley (10 días corridos para el acceso y 5 días hábiles para corregir o borrar).</p>
@@ -5948,7 +5956,7 @@ function PrivacidadView({ onBack }) {
       <p className="mt-2">La Agencia de Acceso a la Información Pública, como órgano de control de la Ley 25.326, tiene la atribución de atender las denuncias y reclamos de quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes sobre protección de datos personales.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Menores de edad</h2>
-      <p>Si sos menor de edad, usá Smash Point con el permiso de tu madre, padre o tutor.</p>
+      <p>Si sos menor de edad, usá KlubikApp con el permiso de tu madre, padre o tutor.</p>
 
       <h2 className={h2} style={{ ...F.display, color: BRAND.ink }}>Seguridad</h2>
       <p>Tus datos se guardan con acceso restringido: cada persona ve solo lo que le corresponde (por ejemplo, un complejo no ve las reservas de otro). Entrás con tu mail y una contraseña que elegís vos; la contraseña se guarda cifrada y nadie la puede ver, ni nosotros.</p>
@@ -5977,7 +5985,7 @@ function ContactFooter({ onGoLogin, conCuentas = true, onNav = null }) {
       </div>
       <div className="mt-6 grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm">
         <div className="col-span-2 sm:col-span-1">
-          <p className="flex items-center gap-2"><Logo size={26} /><span style={{ ...F.display, color: BRAND.logoLime }}>SMASH POINT</span></p>
+          <p className="flex items-center gap-2"><Logo size={26} /><Marca className="text-lg" /></p>
           <p className="mt-1 text-slate-500">Pádel en vivo.</p>
         </div>
         {onNav && (
@@ -6029,7 +6037,7 @@ function useInstalarApp() {
   return { modo, instalar };
 }
 
-/* Los dos pasos para agregar Smash Point al inicio del iPhone */
+/* Los dos pasos para agregar KlubikApp al inicio del iPhone */
 function PasosIphone() {
   const paso = (n, icono, texto) => (
     <p className="flex items-center gap-2.5"><span className="font-bold w-4" style={{ color: BRAND.lime }}>{n}</span><span style={{ color: BRAND.lime }}><IconoLanding nombre={icono} size={20} /></span><span>{texto}</span></p>
@@ -6066,11 +6074,11 @@ function InstalarAppAvisos() {
   const abajo = { paddingBottom: "max(1rem, env(safe-area-inset-bottom))" };
   if (pasos) {
     return (
-      <div role="dialog" aria-label="Instalá Smash Point en tu iPhone" className="fixed inset-0 z-[70] flex items-end sm:items-center px-4 pt-4" style={{ ...abajo, backgroundColor: "rgba(0,0,0,0.55)" }} onClick={() => setPasos(false)}>
+      <div role="dialog" aria-label="Instalá KlubikApp en tu iPhone" className="fixed inset-0 z-[70] flex items-end sm:items-center px-4 pt-4" style={{ ...abajo, backgroundColor: "rgba(0,0,0,0.55)" }} onClick={() => setPasos(false)}>
         <div className={`${caja} w-full`} style={{ ...F.body, ...estiloCaja }} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center gap-3">
-            <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
-            <p className="font-semibold text-slate-100 flex-1">Instalá Smash Point en tu iPhone</p>
+            <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+            <p className="font-semibold text-slate-100 flex-1">Instalá KlubikApp en tu iPhone</p>
           </div>
           <PasosIphone />
           <p className="mt-3 text-xs text-slate-400">Queda un ícono en tu pantalla de inicio y abre como una app.</p>
@@ -6083,12 +6091,12 @@ function InstalarAppAvisos() {
   }
   if (modo !== "pedido" || !movil || !cartel) return null;
   return (
-    <div role="dialog" aria-label="Instalá Smash Point" className="fixed inset-x-0 bottom-0 z-[60] px-4" style={abajo}>
+    <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4" style={abajo}>
       <div className={caja} style={{ ...F.body, ...estiloCaja }}>
         <div className="flex items-center gap-3">
-          <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+          <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="font-semibold text-slate-100">Tené Smash Point a mano</p>
+            <p className="font-semibold text-slate-100">Tené KlubikApp a mano</p>
             <p className="text-xs text-slate-400">Instalala en tu celular: abre como una app.</p>
           </div>
         </div>
@@ -6117,7 +6125,7 @@ function SiteHeader({ actual, onNav, cuenta, campanita = null }) {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-2.5 flex items-center gap-4">
         <button type="button" onClick={() => onNav("inicio")} className="flex items-center gap-2 shrink-0" aria-label="Inicio">
           <Logo size={32} />
-          <span className="leading-none text-base sm:text-lg whitespace-nowrap" style={{ ...F.display, color: BRAND.logoLime }}>SMASH POINT</span>
+          <Marca className="leading-none text-lg sm:text-xl" />
         </button>
         <nav className="hidden lg:flex items-center gap-5 flex-1 min-w-0" aria-label="Secciones">{PUBLIC_NAV.map(([k, l]) => item(k, l, false))}</nav>
         <div className="ml-auto flex items-center gap-1.5 shrink-0">
@@ -7262,7 +7270,7 @@ function ReclamarPerfil({ jugadorApi, onListo }) {
           </div>
         </div>
       )}
-      <p className="text-xs text-teal-500">Tu teléfono solo lo ven los organizadores de tus torneos, los complejos donde reservás y Smash Point. <a href="#privacidad" target="_blank" rel="noopener noreferrer" className="underline text-teal-300">Política de privacidad</a></p>
+      <p className="text-xs text-teal-500">Tu teléfono solo lo ven los organizadores de tus torneos, los complejos donde reservás y KlubikApp. <a href="#privacidad" target="_blank" rel="noopener noreferrer" className="underline text-teal-300">Política de privacidad</a></p>
       {error && <p className="text-red-400">{error}</p>}
       <button type="button" disabled={busy || !elegido} onClick={guardar} className="w-full px-4 py-2.5 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{busy ? "Guardando…" : "Seguir"}</button>
     </div>
@@ -7896,7 +7904,7 @@ function PortadaHero({ tournaments, venues, onVerTorneos, onReservar, onRanking 
   );
 }
 
-/* "Elegí cómo usás Smash Point": jugador, organizador o complejo */
+/* "Elegí cómo usás KlubikApp": jugador, organizador o complejo */
 function PortadaPerfiles({ onJugador, onOrganizador, onComplejo }) {
   const perfiles = [
     ["Soy jugador", "Inscribite a torneos, seguí tus partidos en vivo y reservá cancha desde el celular.", "Ver torneos", onJugador],
@@ -7905,7 +7913,7 @@ function PortadaPerfiles({ onJugador, onOrganizador, onComplejo }) {
   ];
   return (
     <section className="max-w-5xl mx-auto px-4 sm:px-6 pb-2" style={F.body} aria-labelledby="perfiles-portada">
-      <p id="perfiles-portada" className="text-xs uppercase tracking-[2px] text-slate-400 mb-3">Elegí cómo usás Smash Point</p>
+      <p id="perfiles-portada" className="text-xs uppercase tracking-[2px] text-slate-400 mb-3">Elegí cómo usás KlubikApp</p>
       <div className="grid gap-3 sm:grid-cols-3">
         {perfiles.map(([titulo, texto, accion, onClick]) => (
           <button key={titulo} type="button" onClick={onClick} className="rounded-2xl p-4 text-left hover:brightness-125 transition" style={tarjetaPortada}>
@@ -8033,7 +8041,7 @@ const LANDINGS = {
     titulo: ["Tu torneo se arma solo.", "Vos disfrutás el fin de semana."],
     bajada: "Inscripciones, grupos, llaves FAP, horarios y resultados en vivo, desde el celular. Sin planillas ni mensajes sueltos.",
     cta: "Quiero organizar",
-    asunto: "Quiero organizar torneos con Smash Point",
+    asunto: "Quiero organizar torneos con KlubikApp",
     dolores: [
       ["Rehacés todo por un cambio", "Una pareja que no puede un horario y se te cae la grilla."],
       ["Cruces a mano", "Armar grupos y llaves te lleva horas."],
@@ -8063,7 +8071,7 @@ const LANDINGS = {
     titulo: ["Tu complejo en orden,", "desde el celular."],
     bajada: "Turnos online, agenda por cancha, mostrador y cantina, cuentas de clientes, caja y reportes en un solo panel.",
     cta: "Probalo en mi complejo",
-    asunto: "Quiero sumar mi complejo a Smash Point",
+    asunto: "Quiero sumar mi complejo a KlubikApp",
     dolores: [
       ["Agenda en papel", "Turnos superpuestos y nadie sabe qué está libre."],
       ["Fiado en un cuaderno", "No sabés cuánto te deben ni quién."],
@@ -8130,7 +8138,7 @@ function LandingPlanes({ para, contacto }) {
     return (
       <div className="rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3" style={tarjetaPortada}>
         <p className="text-slate-300">Armamos el plan según lo que necesites. Los primeros {DIAS_PRUEBA_PLAN} días son sin cargo.</p>
-        <a href={contacto("Consulta por los planes de Smash Point")} className="px-4 py-2 rounded-xl font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Consultar</a>
+        <a href={contacto("Consulta por los planes de KlubikApp")} className="px-4 py-2 rounded-xl font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Consultar</a>
       </div>
     );
   }
@@ -8147,7 +8155,7 @@ function LandingPlanes({ para, contacto }) {
             ? <p className="mt-1"><span className="text-2xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(p.precio)}</span> <span className="text-sm text-slate-400">{p.tipo_cobro === "mensual" ? "por mes" : "por torneo"}</span></p>
             : <p className="mt-1 text-lg font-semibold" style={{ color: BRAND.lime }}>A convenir</p>}
           {lista(incluyePlanPublico(p))}
-          <a href={contacto(`Quiero el plan ${p.nombre} de Smash Point`)} className="mt-4 px-4 py-2 rounded-xl font-semibold text-center" style={p.destacado ? { backgroundColor: BRAND.lime, color: "#14181f" } : { border: `1px solid ${BRAND.lime}99`, color: BRAND.lime }}>Consultar</a>
+          <a href={contacto(`Quiero el plan ${p.nombre} de KlubikApp`)} className="mt-4 px-4 py-2 rounded-xl font-semibold text-center" style={p.destacado ? { backgroundColor: BRAND.lime, color: "#14181f" } : { border: `1px solid ${BRAND.lime}99`, color: BRAND.lime }}>Consultar</a>
         </div>
       ))}
     </div>
@@ -8377,7 +8385,7 @@ function ExplorarPublico({ tournaments, events, circuits, organizers, venues, co
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 pt-8 pb-4" style={F.body}>
-      <p className="text-xs uppercase tracking-[2px] text-slate-400">Explorá Smash Point</p>
+      <p className="text-xs uppercase tracking-[2px] text-slate-400">Explorá KlubikApp</p>
       <h1 className="mt-1 text-3xl sm:text-4xl" style={{ ...F.display, color: BRAND.ink }}>Explorar <span style={{ color: BRAND.lime }}>{PESTANAS_EXPLORAR.find(([k]) => k === pestana)[1].toLowerCase()}</span></h1>
       <p className="mt-2 text-slate-400">{AYUDA_EXPLORAR[pestana]}</p>
 
@@ -9113,7 +9121,7 @@ function InfoTournamentDetail({ tournament, onBack }) {
           </div>
         )}
       </dl>
-      <p className="text-xs text-teal-500 mt-4">Este torneo no se gestiona en Smash Point: acá solo están sus datos. Para inscribirte, contactá al organizador.</p>
+      <p className="text-xs text-teal-500 mt-4">Este torneo no se gestiona en KlubikApp: acá solo están sus datos. Para inscribirte, contactá al organizador.</p>
     </div>
   );
 }
@@ -9840,7 +9848,7 @@ function InfoTournamentForm({ initial, onSave, onCancel, accessToken }) {
   return (
     <div className="border border-lime-800 rounded-lg p-4 mb-6 space-y-3" style={{ backgroundColor: "rgba(163,230,53,0.05)", ...F.body }}>
       <p className="text-sm font-semibold">{initial ? "Editar torneo informativo" : "Nuevo torneo informativo"}</p>
-      <p className="text-xs text-teal-400">Para torneos de organizadores que no usan Smash Point. Se muestran en "Próximos torneos" con la etiqueta "Solo información", sin parejas, grupos ni llaves.</p>
+      <p className="text-xs text-teal-400">Para torneos de organizadores que no usan KlubikApp. Se muestran en "Próximos torneos" con la etiqueta "Solo información", sin parejas, grupos ni llaves.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs text-teal-400 mb-1">Nombre del torneo</label>
@@ -10194,7 +10202,7 @@ function BackupManager({ organizers, tournaments, circuits, ads, venues, coaches
   const parseAndValidate = (text) => {
     const data = JSON.parse(text);
     if (!Array.isArray(data.tournaments) || !Array.isArray(data.organizers)) {
-      throw new Error("El texto no tiene el formato esperado de un respaldo de Smash Point (faltan 'tournaments' u 'organizers').");
+      throw new Error("El texto no tiene el formato esperado de un respaldo de KlubikApp (faltan 'tournaments' u 'organizers').");
     }
     return data;
   };
@@ -10361,6 +10369,58 @@ function FuncionesManager({ accessToken, onCambio }) {
   );
 }
 
+/* Avisos del creador (ver 20261058_avisos_creador.sql): cuáles recibe. Todos prendidos salvo los que
+   apague (se guardan en avisos_apagados). */
+const AVISOS_CREADOR = [
+  ["torneo_nuevo", "Torneo nuevo"],
+  ["plan_por_vencer", "Plan por vencer (7 y 3 días antes)"],
+  ["plan_en_gracia", "En gracia"],
+  ["plan_vencido", "Plan vencido (solo lectura)"],
+  ["cuotas_mes", "Cuotas del mes (día 1)"],
+  ["cuotas_faltan", "Faltan cobrar (día 15)"],
+  ["cuenta_sin_plan", "Cuenta nueva sin plan"],
+  ["publicidad_termina", "Publicidad por terminar"],
+];
+function AvisosCreadorPrefs({ usuarioId, accessToken }) {
+  const [abierto, setAbierto] = useState(false);
+  const [apagados, setApagados] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!abierto || apagados) return;
+    supabaseTable("avisos_apagados?select=tipo", { accessToken }).then((rows) => setApagados(new Set((rows || []).map((x) => x.tipo)))).catch(() => setError("No se pudieron cargar."));
+  }, [abierto, apagados, accessToken]);
+  const cambiar = async (tipo) => {
+    const apagar = !apagados.has(tipo);
+    setApagados((a) => { const n = new Set(a); if (apagar) n.add(tipo); else n.delete(tipo); return n; });
+    try {
+      if (apagar) await supabaseTable("avisos_apagados", { method: "POST", body: { usuario_id: usuarioId, tipo }, accessToken, prefer: "return=minimal" });
+      else await supabaseTable(`avisos_apagados?tipo=eq.${tipo}`, { method: "DELETE", accessToken, prefer: "return=minimal" });
+      setError("");
+    } catch { setError("No se pudo guardar. Probá de nuevo."); setApagados(null); }
+  };
+  return (
+    <div className="border-t border-teal-900 px-3 py-2">
+      <button type="button" onClick={() => setAbierto(!abierto)} className="text-xs text-teal-400 hover:text-lime-400">{abierto ? "Cerrar" : "Elegir qué avisos recibo"}</button>
+      {abierto && (
+        <div className="mt-2 space-y-1">
+          {error && <p className="text-xs text-red-400">{error}</p>}
+          {!apagados ? <p className="text-xs text-teal-500">Cargando…</p> : AVISOS_CREADOR.map(([k, l]) => {
+            const on = !apagados.has(k);
+            return (
+              <button key={k} type="button" role="switch" aria-checked={on} onClick={() => cambiar(k)} className="w-full flex items-center justify-between gap-2 py-1 text-left text-xs text-slate-200">
+                <span>{l}</span>
+                <span className="w-8 h-4 rounded-full relative shrink-0 transition" style={{ backgroundColor: on ? BRAND.lime : "#334155" }}>
+                  <span className="absolute top-0.5 w-3 h-3 rounded-full transition-all" style={{ backgroundColor: "#071319", left: on ? "1.05rem" : "0.15rem" }} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CreatorHome({ creator, organizers, tournaments, circuits, ads, venues, coaches, events, complejos, onSaveComplejo, onUpdateOrganizer, onCreateOrganizer, onDeleteOrganizer, onDeleteTournament, onSaveInfoTournament, onDeleteCircuit, onAddAd, onUpdateAd, onDeleteAd, onSaveVenue, onDeleteVenue, onSaveCoach, onDeleteCoach, onRestoreBackup, onLogout, onMiCuenta, onFunciones }) {
   const [tab, setTab] = useState("organizadores"); // organizadores | publicidad | torneos | canchas | profes | circuitos | respaldo
   const [infoForm, setInfoForm] = useState(null); // null | "nuevo" | torneo informativo que se está editando
@@ -10375,9 +10435,17 @@ function CreatorHome({ creator, organizers, tournaments, circuits, ads, venues, 
     { titulo: "Gestión", items: [["caja", "Caja", "caja"], ["funciones", "Funciones", "funciones"], ["respaldo", "Respaldo", "respaldo"]] },
   ];
   const titulo = grupos.flatMap((g) => g.items).find(([k]) => k === tab)?.[1] || "Panel";
+  const [vistaCaja, setVistaCaja] = useState({ vista: "mes", n: 0 }); // adónde abre la Caja desde un aviso
+  const tokenCreador = useCallback(async () => creator.accessToken, [creator.accessToken]);
 
   return (
     <PanelLayout
+      campanita={<Campanita token={tokenCreador} pie={<AvisosCreadorPrefs usuarioId={creator.id} accessToken={creator.accessToken} />} onIr={(d) => {
+        if (d.ir === "creador-torneos") setTab("torneos");
+        else if (d.ir === "creador-publicidad") setTab("publicidad");
+        else if (d.ir === "creador-caja") { setVistaCaja((v) => ({ vista: d.vista || "mes", n: v.n + 1 })); setTab("caja"); }
+        setInfoForm(null);
+      }} />}
       nombre={creator.name}
       logoUrl={creator.logoUrl}
       subtitulo="Administración de la plataforma"
@@ -10389,7 +10457,7 @@ function CreatorHome({ creator, organizers, tournaments, circuits, ads, venues, 
       titulo={titulo}
     >
       {tab === "caja" ? (
-        <CajaPlataforma accessToken={creator.accessToken} ads={ads} organizers={organizers} coaches={coaches} venues={venues} />
+        <CajaPlataforma key={vistaCaja.n} vistaInicial={vistaCaja.vista} accessToken={creator.accessToken} ads={ads} organizers={organizers} coaches={coaches} venues={venues} />
       ) : tab === "funciones" ? (
         <FuncionesManager accessToken={creator.accessToken} onCambio={onFunciones} />
       ) : tab === "publicidad" ? (
@@ -11079,6 +11147,9 @@ function PanelIcono({ nombre, className = "w-5 h-5" }) {
    botón ☰ que abre el mismo menú encima. grupos: [{ titulo, items: [[clave, etiqueta, ícono, aviso]] }] */
 function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onLogout, onMiCuenta, titulo, anchoCompleto = false, campanita = null, children }) {
   const [abierto, setAbierto] = useState(false);
+  // En la PC el menú se puede esconder para ganar ancho; se recuerda en este navegador
+  const [escondido, setEscondidoEstado] = useState(() => { try { return localStorage.getItem("sp:menuEscondido") === "1"; } catch { return false; } });
+  const setEscondido = (v) => { setEscondidoEstado(v); try { localStorage.setItem("sp:menuEscondido", v ? "1" : "0"); } catch { /* sin almacenamiento */ } };
   useEffect(() => {
     if (!abierto) return;
     const cerrar = (e) => { if (e.key === "Escape") setAbierto(false); };
@@ -11089,7 +11160,7 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
 
   const menu = (
     <div className="flex flex-col h-full" style={F.body}>
-      <div className="flex items-center gap-3 px-4 py-5 border-b border-teal-900">
+      <div className="flex items-center gap-3 pl-4 pr-10 py-5 border-b border-teal-900">
         {logoUrl
           ? <img src={logoUrl} alt="" className="w-10 h-10 rounded-full object-cover border border-teal-700 shrink-0" />
           : <img src={logoMarkUrl} alt="" className="w-10 h-10 rounded-full object-contain shrink-0" />}
@@ -11132,11 +11203,14 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
   );
 
   return (
-    <div className="lg:pl-64">
-      {/* PC: menú fijo */}
-      <aside className="hidden lg:block fixed inset-y-0 left-0 w-64 border-r border-teal-900 z-30" style={{ backgroundColor: "rgba(6,15,20,0.92)", colorScheme: "dark" }}>
-        {menu}
-      </aside>
+    <div className={escondido ? "" : "lg:pl-64"}>
+      {/* PC: menú fijo (se puede esconder con «) */}
+      {!escondido && (
+        <aside className="hidden lg:block fixed inset-y-0 left-0 w-64 border-r border-teal-900 z-30" style={{ backgroundColor: "rgba(6,15,20,0.92)", colorScheme: "dark" }}>
+          <button type="button" onClick={() => setEscondido(true)} className="absolute top-5 right-2 z-10 w-8 h-8 rounded-lg text-teal-400 hover:text-lime-400 hover:bg-white/5 text-lg leading-none" aria-label="Esconder el menú" title="Esconder el menú">«</button>
+          {menu}
+        </aside>
+      )}
       {/* Celular: barra de arriba y menú desplegable */}
       <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-teal-900" style={{ backgroundColor: "rgba(6,15,20,0.85)" }}>
         <button type="button" onClick={() => setAbierto(true)} className="p-2 -ml-2 rounded-lg text-slate-200 hover:bg-white/5" aria-label="Abrir menú" aria-expanded={abierto}>
@@ -11157,8 +11231,18 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
           </aside>
         </div>
       )}
-      <main className={`px-4 sm:px-6 lg:px-10 py-6 lg:py-8 ${anchoCompleto ? "" : "max-w-5xl"}`}>
-        {campanita && <div className="hidden lg:flex justify-end -mt-4 mb-2">{campanita}</div>}
+      <main className={`px-4 sm:px-6 lg:px-10 py-6 lg:py-8 ${anchoCompleto ? "" : `max-w-5xl${escondido ? " lg:mx-auto" : ""}`}`}>
+        {(escondido || campanita) && (
+          <div className="hidden lg:flex items-center gap-3 -mt-4 mb-2">
+            {escondido && (
+              <button type="button" onClick={() => setEscondido(false)} className="flex items-center gap-2 px-3 py-2 -ml-3 rounded-lg text-slate-200 hover:bg-white/5" aria-label="Mostrar el menú" title="Mostrar el menú">
+                <PanelIcono nombre="menu" className="w-6 h-6" /><span className="text-sm text-teal-400">Menú</span>
+              </button>
+            )}
+            <span className="flex-1" />
+            {campanita}
+          </div>
+        )}
         {titulo && <h1 className="text-xl lg:text-2xl mb-6" style={F.display}>{titulo.toUpperCase()}</h1>}
         {children}
       </main>
@@ -11220,7 +11304,7 @@ function AvisosEnEsteAparato({ token }) {
   if (!soporta) {
     if (!VAPID_PUBLICA) return null;
     contenido = esIphone && !instalada
-      ? <p className="text-xs text-teal-400">Para recibir avisos en el iPhone, abrí Smash Point en Safari, tocá <b>Compartir</b> › <b>Agregar a inicio</b> y entrá desde ese ícono.</p>
+      ? <p className="text-xs text-teal-400">Para recibir avisos en el iPhone, abrí KlubikApp en Safari, tocá <b>Compartir</b> › <b>Agregar a inicio</b> y entrá desde ese ícono.</p>
       : <p className="text-xs text-teal-500">Este navegador no permite recibir avisos.</p>;
   } else if (estado === "cargando") return null;
   else if (estado === "activo") {
@@ -11231,7 +11315,7 @@ function AvisosEnEsteAparato({ token }) {
       </div>
     );
   } else if (estado === "bloqueado") {
-    contenido = <p className="text-xs text-teal-400">Bloqueaste los avisos de Smash Point. Para recibirlos, permitilos en la configuración del navegador (el candadito al lado de la dirección).</p>;
+    contenido = <p className="text-xs text-teal-400">Bloqueaste los avisos de KlubikApp. Para recibirlos, permitilos en la configuración del navegador (el candadito al lado de la dirección).</p>;
   } else {
     contenido = (
       <button type="button" disabled={ocupado} onClick={activar} className="w-full rounded-lg py-2 text-sm font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#0b1c24" }}>
@@ -11301,7 +11385,7 @@ function MailAvisos({ token }) {
           ) : (
             <>
               <p className="text-slate-200 break-all">{datos.email}</p>
-              {!datos.confirmado && <p className="text-amber-400">{enviado ? "Te mandamos un mail: tocá el botón \"Confirmar mail\" (mirá también en Spam)." : "Todavía no lo confirmaste: buscá el mail de Smash Point (mirá también en Spam)."}</p>}
+              {!datos.confirmado && <p className="text-amber-400">{enviado ? "Te mandamos un mail: tocá el botón \"Confirmar mail\" (mirá también en Spam)." : "Todavía no lo confirmaste: buscá el mail de KlubikApp (mirá también en Spam)."}</p>}
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 {!datos.confirmado && <button type="button" disabled={busy} onClick={() => pedir(datos.email)} className="text-teal-300 hover:text-lime-400 disabled:opacity-50">Reenviar</button>}
                 {datos.confirmado && <button type="button" disabled={busy} onClick={() => accion(async () => supabaseRpc("pausar_mail_avisos", { p_pausado: !datos.pausado }, await token()))} className="text-teal-300 hover:text-lime-400 disabled:opacity-50">{datos.pausado ? "Reanudar" : "Pausar"}</button>}
@@ -11344,7 +11428,7 @@ function ConfirmarMailAvisos() {
   );
 }
 
-function Campanita({ token, onIr, conMail = false }) {
+function Campanita({ token, onIr, conMail = false, pie = null }) {
   const [avisos, setAvisos] = useState(null);
   const [abierta, setAbierta] = useState(false);
   const caja = useRef(null);
@@ -11432,6 +11516,7 @@ function Campanita({ token, onIr, conMail = false }) {
           </div>
           <AvisosEnEsteAparato token={token} />
           {conMail && AVISOS_POR_MAIL && <MailAvisos token={token} />}
+          {pie}
         </div>
       )}
       <InstalarEnIphone />
@@ -11440,7 +11525,7 @@ function Campanita({ token, onIr, conMail = false }) {
 }
 
 /* Cartel abajo para quien tiene cuenta y entra desde el navegador del iPhone: ahí no llegan los
-   avisos push hasta agregar Smash Point a la pantalla de inicio. "Ahora no" lo esconde 14 días. */
+   avisos push hasta agregar KlubikApp a la pantalla de inicio. "Ahora no" lo esconde 14 días. */
 const INSTALAR_IPHONE_KEY = "smashpoint:instalar-iphone-hasta";
 function InstalarEnIphone() {
   const [ver, setVer] = useState(() => {
@@ -11456,12 +11541,12 @@ function InstalarEnIphone() {
     setVer(false);
   };
   return (
-    <div role="dialog" aria-label="Instalá Smash Point" className="fixed inset-x-0 bottom-0 z-[60] px-4 pb-4" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
+    <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4 pb-4" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
       <div className="max-w-md mx-auto rounded-xl p-3 text-sm" style={{ ...neonStyle(BRAND.lime), backgroundColor: "#1b2027", color: "#ecfccb" }}>
         <div className="flex items-start gap-3">
-          <img src="/icono-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+          <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
-            <p className="font-semibold">Instalá Smash Point</p>
+            <p className="font-semibold">Instalá KlubikApp</p>
             <p className="text-xs text-teal-300 mt-0.5">Para recibir los avisos en el iPhone, agregala al inicio y entrá desde ese ícono:</p>
             <PasosIphone />
           </div>
@@ -11660,7 +11745,7 @@ function InicioPanel({ organizer, colaborador, permisos, complejosReservas, comp
    vencimiento arriba del panel. Al dueño también le avisa de la prueba gratis; al empleado, solo lo que
    le cambia el trabajo (en gracia, vencido, suspendido). */
 const PLAN_BLOQUEA = ["vencido", "suspendido"];
-const CONTACTO_PLAN = "smashpoint.arg@gmail.com";
+const CONTACTO_PLAN = "klubikapp@gmail.com";
 
 function PlanAviso({ filas = [], colaborador = false }) {
   const avisos = filas.map((f) => {
@@ -11718,7 +11803,7 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
   const planDe = (tipo, ref) => misPlanes.find((f) => f.tipo === tipo && f.ref_id === ref);
   const orgBloqueado = !colaborador && PLAN_BLOQUEA.includes(planDe("organizador", organizer.id)?.estado);
   // Reportes: salvo que todos sus complejos tengan un plan sin Reportes
-  const verReportes = !colaborador && complejosOperativos.length > 0 && !complejosOperativos.every((c) => { const f = planDe("complejo", c.id); return f && f.plan_nombre && f.reportes === false; });
+  const verReportes = !colaborador && complejosOperativos.length > 0 && !complejosOperativos.every((c) => { const f = planDe("complejo", c.id) || planDe("organizador", organizer.id); return f && f.plan_nombre && f.reportes === false; });
   // Caja: no con un plan de organizador solo de Torneos (sin complejos que operen)
   const planOrg = planDe("organizador", organizer.id);
   const verCaja = !colaborador && funciones.cantina && (complejosOperativos.length > 0 || !planOrg?.plan_nombre || planOrg.modulo_reservas || planOrg.modulo_cantina);
@@ -11814,8 +11899,19 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
         <ProductosPanel complejos={complejosCantina} venues={venues} accessToken={organizer.accessToken} esDueno={!colaborador} />
       ) : seccion === "caja" && verCaja ? (
         <CajaLibro organizer={organizer} complejos={complejos} tournaments={tournaments} venues={venues} />
-      ) : seccion === "perfil" && !colaborador ? (
+      ) : seccion === "perfil" && !colaborador ? (() => {
+        // Dos columnas que crecen cada una por su lado (sin huecos): a la izquierda el perfil (datos y
+        // ficha del complejo), a la derecha los empleados. Sin empleados, la ficha va a la derecha.
+        const conEmpleados = funciones.cuentas && complejos.length > 0;
+        const fichas = funciones.reservas && complejos.map((c) => (
+          <div key={`ficha-${c.id}`} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
+            <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Ficha del complejo · {nombreComplejo(c.id)}</h2>
+            <FichaComplejoForm complejoId={c.id} nombre={nombreComplejo(c.id)} accessToken={organizer.accessToken} />
+          </div>
+        ));
+        return (
         <div className="grid gap-6 lg:grid-cols-2 items-start" style={F.body}>
+          <div className="space-y-6 min-w-0">
           <div className="rounded-xl border border-teal-800 p-4 space-y-3 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
             <h2 className="text-sm uppercase tracking-wide text-teal-400">Datos del organizador</h2>
             <div>
@@ -11831,20 +11927,20 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
               {perfilGuardado && <span className="text-sm text-lime-400">Guardado ✓</span>}
             </div>
           </div>
-          {funciones.reservas && complejos.map((c) => (
-            <div key={`ficha-${c.id}`} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
-              <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Ficha del complejo · {nombreComplejo(c.id)}</h2>
-              <FichaComplejoForm complejoId={c.id} nombre={nombreComplejo(c.id)} accessToken={organizer.accessToken} />
-            </div>
-          ))}
-          {funciones.cuentas && complejos.map((c) => (
+          {conEmpleados && fichas}
+          </div>
+          <div className="space-y-6 min-w-0">
+          {!conEmpleados && fichas}
+          {conEmpleados && complejos.map((c) => (
             <div key={c.id} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
               <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Empleados{complejos.length > 1 ? ` · ${nombreComplejo(c.id)}` : ""}</h2>
               <ColaboradoresConfig complejoId={c.id} modulos={c} accessToken={organizer.accessToken} />
             </div>
           ))}
+          </div>
         </div>
-      ) : (seccion === "reservas" || !verTorneos) && verReservas ? (
+        );
+      })() : (seccion === "reservas" || !verTorneos) && verReservas ? (
         <ReservasPanel complejos={complejosReservas} venues={venues} accessToken={organizer.accessToken} rol={colaborador ? "colaborador" : "dueno"} permisos={permisos} />
       ) : !verTorneos ? (
         <p className="text-sm text-teal-300" style={F.body}>{verConsumos ? "" : "El dueño todavía no te dio permisos. Pedile que te habilite lo que necesitás."}</p>
@@ -11903,7 +11999,7 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
 const HORAS_DEL_DIA = Array.from({ length: 48 }, (_, i) => etiquetaHora(i * PASO));
 // "Bonificado" deja el turno pagado sin plata: no entra a la caja (ver 20261054_dos_medios_y_bonificado.sql)
 const MEDIOS_PAGO = [["", "Sin cobrar"], ["efectivo", "Efectivo"], ["mercado_pago", "Mercado Pago"], ["transferencia", "Transferencia"], ["debito", "Débito"], ["bonificado", "Bonificado"]];
-const medioPagoLabel = (m) => (MEDIOS_PAGO.find(([k]) => k === (m || ""))?.[1]);
+const medioPagoLabel = (m) => (m === "dividido" ? "Dividido" : MEDIOS_PAGO.find(([k]) => k === (m || ""))?.[1]);
 // Los consumos (ventas) no se bonifican: tienen su propio descuento en el Mostrador
 const MEDIOS_CONSUMOS = MEDIOS_PAGO.filter(([k]) => k && k !== "bonificado");
 
@@ -12785,7 +12881,7 @@ function AgendaReservas({ complejoId, canchas: canchasBase, complejo = null, ven
                           <span className="block opacity-80">{rangoLabel(desde, hasta)}</span>
                           {r.tipo !== "bloqueo" && (
                             <span className="block opacity-80">
-                              {r.estado === "pendiente" ? "Pendiente" : r.no_vino ? "No vino" : r.medio_pago ? `✓ ${cobroTurnoLabel(r)}` : formatoPrecio(r.precio)}
+                              {r.estado === "pendiente" ? "Pendiente" : r.no_vino ? "No vino" : r.medio_pago ? `✓ ${cobroTurnoLabel(r)}` : r.partes ? `÷ ${r.partes} · ${formatoPrecio(r.precio) || "sin precio"}` : formatoPrecio(r.precio)}
                             </span>
                           )}
                         </button>
@@ -13117,6 +13213,228 @@ function PedidosPendientes({ complejoId, canchas, venueName, accessToken, versio
   );
 }
 
+/* Turno dividido entre los jugadores (ver 20261060_turno_dividido.sql): cada uno paga su parte de la
+   cancha más lo que consumió; lo compartido se divide entre los que lo tomaron. Cada uno paga cuando
+   quiere y con su medio. Lo usan el detalle del turno (Agenda) y "Cobrar turno" del Mostrador.
+   sinDividir: si el turno todavía no está dividido, muestra para elegir en cuántos. */
+const DIVIDIR_ERRORES = {
+  turno_dividido: "El turno está dividido: se cobra por jugador.",
+  division_con_pagos: "Ya pagó alguien: no se puede cambiar la cantidad de jugadores ni deshacer la división.",
+  monto_no_coincide: "Los pagos tienen que sumar justo lo que debe.",
+  nada_para_cobrar: "No debe nada.",
+  turno_invalido: "El turno ya no está confirmado.",
+};
+const dividirErrorText = (e) => DIVIDIR_ERRORES[e?.code] || DIVIDIR_ERRORES[e?.pgCode] || DIVIDIR_ERRORES[e?.message] || reservaErrorText(e);
+function DividirTurno({ reservaId, complejoId, accessToken, esDueno = false, verCuentas = true, onChanged = () => {}, onCobrado = null, onDeshecho = null }) {
+  const [datos, setDatos] = useState(null);
+  const [aCuenta, setACuenta] = useState(null); // { n, buscar } eligiendo la cuenta de un jugador
+  const [cuentas, setCuentas] = useState(null); // cuentas del complejo (se traen al abrir "A su cuenta")
+  const [cuantos, setCuantos] = useState(4);
+  const [cobrando, setCobrando] = useState(null); // n del jugador que está pagando
+  const [anulando, setAnulando] = useState(null);
+  const [nombrando, setNombrando] = useState(null); // { n, texto }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
+
+  const load = useCallback(async () => {
+    try { setDatos(await supabaseRpc("turno_dividido", { p_reserva: reservaId }, accessToken)); setError(""); }
+    catch (e) { setError(dividirErrorText(e)); }
+  }, [reservaId, accessToken]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn, okMsg) => {
+    setBusy(true); setError(""); setAviso("");
+    try { await fn(); await load(); await onChanged(); if (okMsg) setAviso(okMsg); return true; }
+    catch (e) { setError(dividirErrorText(e)); return false; }
+    finally { setBusy(false); }
+  };
+  const dividir = (n) => run(() => supabaseRpc("dividir_turno", { p_reserva: reservaId, p_partes: n }, accessToken));
+  const deshacer = () => run(() => supabaseRpc("deshacer_division", { p_reserva: reservaId }, accessToken)).then((ok) => { if (ok && onDeshecho) onDeshecho(); });
+  const nombreDe = (j) => j.nombre || `Jugador ${j.n}`;
+  const soloCuenta = (j) => j.medios?.length === 1 && j.medios[0] === "cuenta";
+  const guardarNombre = () => {
+    const { n, texto } = nombrando;
+    setNombrando(null);
+    run(() => supabaseRpc("nombrar_parte", { p_reserva: reservaId, p_parte: n, p_nombre: texto, p_cuenta: null }, accessToken));
+  };
+  const cobrar = (j, pagos) => run(async () => {
+    await supabaseRpc("cobrar_parte_turno", { p_reserva: reservaId, p_parte: j.n, p_pagos: pagos }, accessToken);
+    setCobrando(null);
+  }, `${nombreDe(j)} pagó ${formatoPrecio(pagos.reduce((s, p) => s + p.monto, 0))}.`).then((ok) => { if (ok && onCobrado) onCobrado(); });
+  const abrirACuenta = (j) => {
+    setACuenta({ n: j.n, buscar: j.cuenta_id ? "" : j.nombre || "" }); setCobrando(null); setError("");
+    if (!cuentas) supabaseTable(`cuentas?complejo_id=eq.${encodeURIComponent(complejoId)}&select=id,nombre,telefono&order=nombre.asc`, { accessToken })
+      .then((rs) => setCuentas(rs || [])).catch(() => setCuentas([]));
+  };
+  // A la cuenta elegida, o a una nueva con el nombre escrito
+  const pasarACuenta = (j, cuenta = null) => run(async () => {
+    let c = cuenta;
+    if (!c) {
+      const nombre = aCuenta.buscar.trim().slice(0, 60);
+      [c] = await supabaseTable("cuentas", { method: "POST", body: { complejo_id: complejoId, nombre }, accessToken, prefer: "return=representation" });
+      setCuentas(null);
+    }
+    await supabaseRpc("pasar_parte_a_cuenta", { p_reserva: reservaId, p_parte: j.n, p_cuenta: c.id }, accessToken);
+    setACuenta(null);
+  }, `Pasó a la cuenta de ${cuenta?.nombre || aCuenta.buscar.trim()}: ${formatoPrecio(j.debe)}.`);
+  const anular = (j) => run(async () => { await supabaseRpc("anular_pagos_parte", { p_reserva: reservaId, p_parte: j.n }, accessToken); setAnulando(null); },
+    `Se anuló lo que pagó ${nombreDe(j)}.`);
+  // Tocar un jugador en un producto: si iba entre todos, pasa a ser solo de ese; si no, lo suma o lo
+  // saca (sin nadie vuelve a "entre todos")
+  const tocarItem = (it, n) => {
+    const todos = Array.from({ length: datos.partes }, (_, i) => i + 1);
+    const actual = it.partes || todos;
+    const nuevo = !it.partes ? [n] : actual.includes(n) ? actual.filter((x) => x !== n) : [...actual, n];
+    run(() => supabaseRpc("asignar_item_turno", { p_item: it.id, p_partes: nuevo.length ? nuevo : null }, accessToken));
+  };
+
+  if (datos === null) return error ? <p className="text-red-400 text-sm">{error}</p> : <p className="opacity-60 text-sm">Cargando…</p>;
+  if (datos.partes == null) {
+    return (
+      <div className="rounded-lg border border-teal-800 p-3 space-y-2 text-sm" style={F.body}>
+        <p className="text-teal-200">¿Entre cuántos se divide? Cada uno paga su parte de la cancha y lo que consumió.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          {[2, 3, 4, 5, 6].map((n) => (
+            <button key={n} type="button" onClick={() => setCuantos(n)} className={`w-10 h-10 rounded-lg border font-semibold ${cuantos === n ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-200"}`}>{n}</button>
+          ))}
+          <button type="button" disabled={busy} onClick={() => dividir(cuantos)} className="px-4 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Dividir entre {cuantos}</button>
+        </div>
+        {error && <p className="text-red-400">{error}</p>}
+      </div>
+    );
+  }
+
+  const conPagos = datos.jugadores.some((j) => Number(j.cancha_pagado) + Number(j.consumos_pagado) > 0);
+  const totalDebe = datos.jugadores.reduce((s, j) => s + Number(j.debe), 0);
+  return (
+    <div className="space-y-3 text-sm" style={F.body}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <p className="flex-1 text-xs uppercase tracking-wide text-teal-400">
+          Dividido entre {datos.partes}{datos.cancha_aparte ? " · la cancha ya estaba cobrada" : ""}
+        </p>
+        {totalDebe > 0 ? <span className="text-amber-300 font-semibold">Falta {formatoPrecio(totalDebe)}</span> : <span className="text-lime-400 font-semibold">✓ Pagaron todos</span>}
+      </div>
+      {!conPagos && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-teal-400">
+          Cambiar:
+          {[2, 3, 4, 5, 6].filter((n) => n !== datos.partes).map((n) => (
+            <button key={n} type="button" disabled={busy} onClick={() => dividir(n)} className="w-7 h-7 rounded border border-teal-800 text-teal-200">{n}</button>
+          ))}
+          <button type="button" disabled={busy} onClick={deshacer} className="ml-2 underline text-teal-300">No dividir</button>
+        </div>
+      )}
+
+      <ul className="rounded-lg border border-teal-800 divide-y divide-teal-900">
+        {datos.jugadores.map((j) => {
+          const debe = Number(j.debe);
+          const pagado = Number(j.cancha_pagado) + Number(j.consumos_pagado);
+          return (
+            <li key={j.n} className="px-3 py-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0" style={{ backgroundColor: `${BRAND.lime}26`, color: BRAND.lime }}>{j.n}</span>
+                {nombrando?.n === j.n ? (
+                  <input value={nombrando.texto} onChange={(e) => setNombrando({ ...nombrando, texto: e.target.value })} onBlur={guardarNombre}
+                    onKeyDown={(e) => { if (e.key === "Enter") guardarNombre(); if (e.key === "Escape") setNombrando(null); }}
+                    maxLength={40} placeholder={`Jugador ${j.n}`} aria-label={`Nombre del jugador ${j.n}`} className="flex-1 min-w-[8rem] px-2 py-1 rounded border text-base" style={adminInput} autoFocus />
+                ) : (
+                  <button type="button" onClick={() => setNombrando({ n: j.n, texto: j.nombre || "" })} className={`flex-1 min-w-[8rem] text-left ${j.nombre ? "text-slate-100" : "text-teal-300"}`} title={`Cambiar el nombre de ${nombreDe(j)}`}>
+                    {nombreDe(j)} <span className="text-xs text-teal-600">✎</span>
+                  </button>
+                )}
+                {debe > 0
+                  ? <span className="font-semibold tabular-nums text-slate-100">{formatoPrecio(debe)}</span>
+                  : <span className="text-lime-400 font-semibold">✓ {soloCuenta(j) ? "A su cuenta" : "Pagó"}{j.medios?.length && !soloCuenta(j) ? ` · ${j.medios.map(medioCobroLabel).join(" + ")}` : ""}</span>}
+              </div>
+              <p className="text-xs text-teal-500 pl-8">
+                Cancha {formatoPrecio(j.cancha) || "$0"}{Number(j.consumos) > 0 ? ` + consumos ${formatoPrecio(j.consumos)}` : ""}
+                {pagado > 0 && debe > 0 ? ` · pagó ${formatoPrecio(pagado)}` : ""}
+                {Number(j.a_cuenta) > 0 ? ` · ${formatoPrecio(j.a_cuenta)} en la cuenta de ${j.cuenta_nombre || "su cuenta"}` : ""}
+              </p>
+              <div className="pl-8 flex flex-wrap items-center gap-3 text-xs">
+                {debe > 0 && cobrando !== j.n && (
+                  <button type="button" onClick={() => { setCobrando(j.n); setACuenta(null); setError(""); }} className="px-3 py-1.5 rounded-lg font-semibold text-sm" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar {formatoPrecio(debe)}</button>
+                )}
+                {debe > 0 && verCuentas && aCuenta?.n !== j.n && (
+                  <button type="button" onClick={() => abrirACuenta(j)} className="text-cyan-300 underline">A su cuenta</button>
+                )}
+                {esDueno && pagado > 0 && (anulando === j.n ? (
+                  <span className="text-red-300">¿Anular lo que pagó? <button type="button" disabled={busy} onClick={() => anular(j)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
+                ) : <button type="button" onClick={() => setAnulando(j.n)} className="text-red-400 underline">Anular pago</button>)}
+              </div>
+              {aCuenta?.n === j.n && (
+                <div className="pl-8 space-y-2">
+                  {j.cuenta_id && (
+                    <button type="button" disabled={busy} onClick={() => pasarACuenta(j, { id: j.cuenta_id, nombre: j.cuenta_nombre })} className="px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.cyan, color: "#14181f" }}>
+                      Pasar {formatoPrecio(debe)} a la cuenta de {j.cuenta_nombre}
+                    </button>
+                  )}
+                  <input value={aCuenta.buscar} onChange={(e) => setACuenta({ ...aCuenta, buscar: e.target.value })} placeholder={j.cuenta_id ? "U otra cuenta: buscá por nombre" : "Buscá la cuenta por nombre"}
+                    aria-label="Buscar la cuenta del jugador" className="w-full px-3 py-2 rounded-lg border text-base" style={adminInput} autoFocus={!j.cuenta_id} />
+                  {cuentas === null ? <p className="text-xs opacity-60">Cargando cuentas…</p> : (() => {
+                    const texto = normalizeName(aCuenta.buscar);
+                    const coinciden = texto.length < 2 ? [] : cuentas.filter((c) => c.id !== j.cuenta_id && normalizeName(c.nombre).includes(texto)).slice(0, 6);
+                    const exacta = cuentas.some((c) => normalizeName(c.nombre) === texto);
+                    return (
+                      <ul className="rounded-lg border border-teal-900 divide-y divide-teal-900/70">
+                        {coinciden.map((c) => (
+                          <li key={c.id}><button type="button" disabled={busy} onClick={() => pasarACuenta(j, c)} className="w-full text-left px-3 py-2 hover:bg-white/5 disabled:opacity-50">
+                            {c.nombre}{c.telefono && <span className="text-xs text-teal-500"> · {formatArPhone(c.telefono)}</span>}
+                          </button></li>
+                        ))}
+                        {texto.length >= 2 && !exacta && (
+                          <li><button type="button" disabled={busy} onClick={() => pasarACuenta(j)} className="w-full text-left px-3 py-2 text-lime-400 hover:bg-white/5 disabled:opacity-50">+ Crear la cuenta «{aCuenta.buscar.trim()}» y pasar {formatoPrecio(debe)}</button></li>
+                        )}
+                        {texto.length < 2 && <li className="px-3 py-2 text-xs text-teal-500">Escribí al menos 2 letras.</li>}
+                      </ul>
+                    );
+                  })()}
+                  <button type="button" onClick={() => setACuenta(null)} className="text-xs text-teal-400">Cancelar</button>
+                </div>
+              )}
+              {cobrando === j.n && (
+                <div className="pl-8">
+                  <PagosEditor key={`${j.n}|${debe}`} total={debe} medios={MEDIOS_VENTA} exacto textoGuardar={`Cobrar ${formatoPrecio(debe)}`} busy={busy}
+                    onGuardar={(pagos) => cobrar(j, pagos)} onCancelar={() => setCobrando(null)} />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+
+      {datos.items.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs uppercase tracking-wide text-teal-500">Consumos · tocá quiénes lo tomaron</p>
+          <ul className="rounded-lg border border-teal-900 divide-y divide-teal-900/70">
+            {datos.items.map((it) => (
+              <li key={it.id} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                <span className="flex-1 min-w-[8rem] text-slate-200">{it.cantidad} × {it.descripcion} <span className="text-teal-500 tabular-nums">{formatoPrecio(it.monto)}</span>
+                  <span className="block text-xs text-teal-600">{!it.partes ? "Entre todos" : it.partes.length === 1 ? `De ${nombreDe(datos.jugadores[it.partes[0] - 1])}` : `Entre ${it.partes.length}: ${formatoPrecio(Number(it.monto) / it.partes.length)} c/u`}</span>
+                </span>
+                <span className="flex gap-1">
+                  {datos.jugadores.map((j) => {
+                    const en = !it.partes || it.partes.includes(j.n);
+                    return (
+                      <button key={j.n} type="button" disabled={busy} onClick={() => tocarItem(it, j.n)} aria-pressed={!!it.partes && en} title={nombreDe(j)}
+                        className="w-8 h-8 rounded-full text-xs font-bold border disabled:opacity-60"
+                        style={!it.partes ? { borderColor: "#1f3a44", color: "#94a3b8" } : en ? { borderColor: BRAND.lime, color: "#14181f", backgroundColor: BRAND.lime } : { borderColor: "#1f3a44", color: "#64748b" }}>
+                        {j.n}
+                      </button>
+                    );
+                  })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {aviso && <p className="text-lime-400">{aviso}</p>}
+      {error && <p className="text-red-400">{error}</p>}
+    </div>
+  );
+}
+
 /* Detalle de un turno o bloqueo: cobro, "no vino", cancelar; confirmar o rechazar si está pendiente;
    bloquear al jugador si lo pidió online */
 function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null, reservas = [], fecha, venueName, accessToken, onClose, onChanged, rol = "dueno", verCuentas = true }) {
@@ -13177,6 +13495,7 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
   // Cobro de la cancha (uno o dos medios). Si es el primer cobro y hay consumos sin cobrar, van con el
   // primer medio que sea plata (los consumos no se bonifican). null: saca el cobro.
   const [cambiandoCobro, setCambiandoCobro] = useState(false);
+  const [dividiendo, setDividiendo] = useState(false); // eligiendo en cuántos dividir (todavía sin dividir)
   const cobro = (body) => run(async () => {
     const b = body || { medio_pago: null, medio_pago2: null, monto_pago2: null };
     await supabaseTable(`reservas?id=eq.${r.id}`, { method: "PATCH", body: b, accessToken, prefer: "return=minimal" });
@@ -13227,6 +13546,14 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
             )}
             {r.estado === "confirmada" && (
               <>
+                {r.tipo === "turno" && (r.partes || dividiendo) ? (
+                  <DividirTurno reservaId={r.id} complejoId={r.complejo_id} accessToken={accessToken} esDueno={dueno} verCuentas={verCuentas} onChanged={async () => { await onChanged(); await cargarConsumos(); }} onDeshecho={() => setDividiendo(false)} />
+                ) : (<>
+                {r.tipo === "turno" && (!r.medio_pago || pendiente > 0) && (
+                  <button type="button" onClick={() => setDividiendo(true)} className="w-full px-3 py-2 rounded-lg border border-teal-700 text-teal-100 hover:border-lime-400">
+                    Dividir entre los jugadores <span className="text-xs text-teal-400">· cada uno paga su parte y lo que consumió</span>
+                  </button>
+                )}
                 <div>
                   <p className="text-xs text-teal-400 mb-1">Cobro de la cancha{!r.medio_pago && pendiente > 0 && r.precio != null ? ` · con los consumos: ${formatoPrecio(Number(r.precio) + pendiente)}` : ""}</p>
                   {r.medio_pago && !cambiandoCobro ? (
@@ -13257,6 +13584,7 @@ function DetalleReservaModal({ reserva: r, cancha, canchas = [], complejo = null
                     {verCuentas && <button type="button" disabled={busy} onClick={pasarACuenta} className="text-xs text-cyan-300 underline">Pasar a la cuenta de {r.nombre}</button>}
                   </div>
                 )}
+                </>)}
                 {aviso && <p className="text-lime-400">{aviso}</p>}
                 <label className="flex items-center gap-2 text-teal-200">
                   <input type="checkbox" checked={r.no_vino} disabled={busy} onChange={(e) => patch({ no_vino: e.target.checked })} /> No vino
@@ -14734,7 +15062,7 @@ const MEDIOS_COBRO = [["efectivo", "Efectivo"], ["transferencia", "Transferencia
 // Cuentas e inscripciones también aceptan débito (ver 20261029_cargar_a_turno.sql)
 // Inscripciones y cuentas de la cantina: también se pueden bonificar (quedan pagas sin entrar a la caja)
 const MEDIOS_CUENTA = [...MEDIOS_COBRO, ["debito", "Débito"], ["bonificado", "Bonificado"]];
-const medioCobroLabel = (m) => (m === "bonificado" ? "Bonificado" : MEDIOS_VENTA.find(([k]) => k === m)?.[1] || m);
+const medioCobroLabel = (m) => (m === "bonificado" ? "Bonificado" : m === "dividido" ? "Dividido" : m === "cuenta" ? "A cuenta" : MEDIOS_VENTA.find(([k]) => k === m)?.[1] || m);
 
 /* Precio por jugador de una categoría: el suyo o, si no tiene, el del torneo (null = sin precio) */
 function precioJugador(tournament, category) {
@@ -14905,7 +15233,9 @@ function CobrosPanel({ tournament, inscripciones = [], accessToken, organizerId,
 
   return (
     <div className="space-y-4 text-sm" style={F.body}>
-      {pagos !== null && <div className="grid grid-cols-3 gap-2">
+      {/* Los totales del torneo (cobrado, falta, total y por medio) son números del organizador: los
+          empleados no los ven; sí ven quién pagó y quién debe, y cuánto debe cada uno para cobrarle */}
+      {esDueno && pagos !== null && <div className="grid grid-cols-3 gap-2">
         {[["Cobrado", cobrado, BRAND.lime], ["Falta", falta, "#fbbf24"], ["Total", esperado, BRAND.cyan]].map(([l, v, color]) => (
           <div key={l} className="rounded-xl p-3 text-center" style={{ border: `1px solid ${color}55`, backgroundColor: "rgba(8,18,24,0.7)" }}>
             <p className="text-[11px] uppercase text-teal-400">{l}</p>
@@ -14913,7 +15243,7 @@ function CobrosPanel({ tournament, inscripciones = [], accessToken, organizerId,
           </div>
         ))}
       </div>}
-      {porMedio.length > 0 && <p className="text-xs text-teal-400">{porMedio.map(([l, v]) => `${l}: ${formatoPrecio(v)}`).join(" · ")}</p>}
+      {esDueno && porMedio.length > 0 && <p className="text-xs text-teal-400">{porMedio.map(([l, v]) => `${l}: ${formatoPrecio(v)}`).join(" · ")}</p>}
       {sinPrecio && <p className="text-xs text-amber-300">Hay categorías sin precio por jugador: se carga en Configuración → Categorías. Mientras tanto se pueden registrar pagos poniendo el monto.</p>}
 
       <div className="flex flex-wrap gap-2">
@@ -16043,7 +16373,7 @@ function CajaPanel({ organizer, complejos = [], tournaments = [] }) {
 
 /* ---------- Caja de la plataforma (ver 20261020_caja_plataforma.sql): solo el creador ---------- */
 
-const TIPOS_CLIENTE = [["publicidad", "Publicidad"], ["organizador", "Organizador"], ["profe", "Profe"], ["complejo", "Complejo"], ["otro", "Otro"]];
+const TIPOS_CLIENTE = [["publicidad", "Publicidad"], ["organizador", "Cuenta"], ["profe", "Profe"], ["complejo", "Complejo"], ["otro", "Otro"]];
 const tipoClienteLabel = (t) => TIPOS_CLIENTE.find(([k]) => k === t)?.[1] || t;
 
 /* ---------- Planes (ver 20261033_planes.sql y src/planes.js): solo el creador ---------- */
@@ -16181,125 +16511,218 @@ function PlanesEditor({ planes, clientes, accessToken, onChanged }) {
 
 /* Alta y edición de un cliente: se vincula con una publicidad, organizador, profe o complejo de la app,
    con su plan, su modo (prueba, bonificado o pago) y hasta cuándo */
-function ClienteForm({ inicial, opciones, clientes, planes = [], onGuardar, onCancelar }) {
-  const [form, setForm] = useState(() => ({
-    tipo: inicial?.tipo || "publicidad", refId: inicial?.ref_id || "", nombre: inicial?.nombre || "",
-    telefono: inicial?.telefono ? formatArPhone(inicial.telefono) : "", cuota: inicial?.cuota_mensual != null ? String(Math.round(inicial.cuota_mensual)) : "",
-    desde: inicial?.desde || hoyArgentina().slice(0, 7), nota: inicial?.nota || "",
-    planId: inicial?.plan_id || "", modo: inicial?.modo || "prueba", vence: inicial?.vence || sumarDias(hoyArgentina(), 30),
-    gracia: String(inicial?.dias_gracia ?? 7), suspendido: !!inicial?.suspendido,
-  }));
+/* Lo que va a ver una cuenta con un plan, en palabras del panel */
+function seccionesDelPlan(p) {
+  if (!p) return { si: [], no: [] };
+  if (p.tipo_cobro === "por_torneo" || p.tipo_cobro === "por_torneo_corto") return { si: ["Torneos (paga cada uno que publica)"], no: [] };
+  const si = [];
+  const no = [];
+  (p.modulo_torneos ? si : no).push("Torneos");
+  if (p.modulo_reservas) si.push("Agenda y reservas"); else no.push("Reservas");
+  if (p.modulo_cantina) si.push("Mostrador", "Productos y stock"); else no.push("Cantina");
+  if (p.modulo_reservas || p.modulo_cantina) si.push("Clientes", "Caja del día", "Caja");
+  if (p.reportes && (p.modulo_reservas || p.modulo_cantina)) si.push("Reportes");
+  return { si, no };
+}
+const planNecesitaComplejo = (p) => !!p && (p.modulo_reservas || p.modulo_cantina) && !p.tipo_cobro?.startsWith("por_torneo");
+const mesSiguiente = (fecha) => sumarMeses(fecha.slice(0, 7), 1);
+
+/* Alta o edición de un cliente de la plataforma, en tres preguntas: qué cuenta, qué plan y cómo paga.
+   El cliente de la app es la CUENTA (el organizador que entra): su plan vale para todos sus complejos
+   (ver 20261057_planes_por_cuenta.sql). Si el plan necesita un complejo (Reservas o Cantina) y la cuenta
+   no tiene, se elige la sede del directorio y se crea al guardar. Los clientes viejos de tipo "complejo"
+   pasan a ser de la cuenta dueña al guardarlos. */
+function ClienteForm({ inicial, opciones, clientes, planes = [], cuentas = [], complejos = [], venues = [], funciones = {}, onGuardar, onCancelar }) {
+  const hoy = hoyArgentina();
+  const [form, setForm] = useState(() => {
+    const t = inicial?.tipo;
+    const tipo = !inicial ? "cuenta" : t === "organizador" || t === "complejo" ? "cuenta" : t;
+    const cuentaId = t === "organizador" ? inicial.ref_id || "" : t === "complejo" ? complejos.find((x) => x.id === inicial.ref_id)?.dueno_id || "" : "";
+    // Cómo paga: "mes" (cuota desde un mes; antes, gratis), "gratis" (sin cobrar) o "torneo" (créditos)
+    let pago = "mes";
+    let desde = inicial?.desde || hoy.slice(0, 7);
+    if (inicial?.modo === "por_torneo") pago = "torneo";
+    else if ((inicial?.modo === "bonificado" || inicial?.modo === "prueba") && inicial?.cuota_mensual == null) pago = "gratis";
+    else if ((inicial?.modo === "bonificado" || inicial?.modo === "prueba") && inicial?.vence) desde = [desde, mesSiguiente(inicial.vence)].sort().pop();
+    return {
+      tipo, cuentaId, refId: tipo === "cuenta" ? "" : inicial?.ref_id || "", nombre: inicial?.nombre || "",
+      telefono: inicial?.telefono ? formatArPhone(inicial.telefono) : "", nota: inicial?.nota || "",
+      planId: inicial?.plan_id || "", pago, desde, cuota: inicial?.cuota_mensual != null ? String(Math.round(inicial.cuota_mensual)) : "",
+      sedeId: t === "complejo" ? inicial.ref_id || "" : "", gracia: String(inicial?.dias_gracia ?? 7), suspendido: !!inicial?.suspendido,
+    };
+  });
+  const [mas, setMas] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  // Lo que ya es cliente no se ofrece de nuevo (salvo el que se está editando)
-  const usados = new Set(clientes.filter((c) => c.id !== inicial?.id && c.ref_id).map((c) => `${c.tipo}|${c.ref_id}`));
-  const lista = (opciones[form.tipo] || []).filter((o) => !usados.has(`${form.tipo}|${o.id}`));
+  const plan = planes.find((p) => p.id === form.planId) || null;
 
+  // Cuentas que ya son clientes no se ofrecen de nuevo (salvo la que se edita)
+  const otros = clientes.filter((c) => c.id !== inicial?.id && c.activo !== false);
+  const cuentaUsada = (id) => otros.some((c) => (c.tipo === "organizador" && c.ref_id === id) || (c.tipo === "complejo" && complejos.find((x) => x.id === c.ref_id)?.dueno_id === id));
+  const listaCuentas = cuentas.filter((o) => !cuentaUsada(o.id) || o.id === form.cuentaId);
+  const usadosRef = new Set(otros.filter((c) => c.ref_id).map((c) => `${c.tipo}|${c.ref_id}`));
+  const listaRef = (opciones[form.tipo] || []).filter((o) => !usadosRef.has(`${form.tipo}|${o.id}`));
+
+  const suyos = complejos.filter((x) => form.cuentaId && x.dueno_id === form.cuentaId);
+  const faltaSede = form.tipo === "cuenta" && planNecesitaComplejo(plan) && suyos.length === 0;
+  // Sedes que se pueden usar: sin dueño o ya de esta cuenta
+  const sedes = venues.filter((v) => { const x = complejos.find((c) => c.id === v.id); return !x || !x.dueno_id || x.dueno_id === form.cuentaId; });
+
+  const elegirCuenta = (id) => {
+    const o = cuentas.find((x) => x.id === id);
+    const parecida = o && sedes.find((v) => claveNombre(v.name) === claveNombre(o.name));
+    setForm((f) => ({ ...f, cuentaId: id, nombre: f.nombre || o?.name?.toUpperCase() || "", sedeId: f.sedeId || parecida?.id || "" }));
+  };
+  const elegirPlan = (p) => setForm((f) => ({
+    ...f, planId: p ? p.id : "",
+    pago: p?.tipo_cobro?.startsWith("por_torneo") ? "torneo" : f.pago === "torneo" ? "mes" : f.pago,
+    cuota: p?.precio != null && !p.tipo_cobro?.startsWith("por_torneo") ? String(Math.round(p.precio)) : f.cuota,
+  }));
   const vincular = (refId) => {
-    const o = lista.find((x) => x.id === refId);
+    const o = listaRef.find((x) => x.id === refId);
     setForm((f) => ({ ...f, refId, nombre: o?.nombre || f.nombre, telefono: o?.telefono ? formatArPhone(o.telefono) : f.telefono }));
   };
+
   const guardar = async () => {
     const telefono = form.telefono.trim() ? normalizeArPhone(form.telefono) : null;
+    const cuota = form.pago === "mes" ? leerPrecio(form.cuota) : null;
+    if (form.tipo === "cuenta" && !form.cuentaId) { setError("Elegí la cuenta."); return; }
     if (!form.nombre.trim()) { setError("Poné el nombre."); return; }
     if (form.telefono.trim() && !telefono) { setError("Revisá el WhatsApp: número de Argentina con característica."); return; }
+    if (form.pago === "mes" && !cuota) { setError("Poné la cuota por mes (o elegí \"Gratis\")."); return; }
+    if (faltaSede && !form.sedeId) { setError("Elegí la sede del directorio: el plan incluye Reservas o Cantina y la cuenta todavía no tiene complejo."); return; }
     setBusy(true); setError("");
     try {
       const gracia = Number.parseInt(form.gracia, 10);
       await onGuardar({
-        tipo: form.tipo, ref_id: form.tipo === "otro" ? null : form.refId || null, nombre: form.nombre.trim(), telefono, cuota_mensual: leerPrecio(form.cuota), desde: form.desde || hoyArgentina().slice(0, 7), nota: form.nota.trim() || null,
-        plan_id: form.planId || null, modo: form.modo, vence: form.modo === "pago" || form.modo === "por_torneo" ? null : form.vence || null,
+        tipo: form.tipo === "cuenta" ? "organizador" : form.tipo,
+        ref_id: form.tipo === "cuenta" ? form.cuentaId : form.tipo === "otro" ? null : form.refId || null,
+        nombre: form.nombre.trim(), telefono, nota: form.nota.trim() || null,
+        plan_id: form.planId || null,
+        modo: form.pago === "torneo" ? "por_torneo" : form.pago === "gratis" ? "bonificado" : "pago",
+        vence: null, cuota_mensual: cuota, desde: form.desde || hoy.slice(0, 7),
         dias_gracia: Number.isFinite(gracia) ? Math.min(60, Math.max(0, gracia)) : 7, suspendido: form.suspendido,
-      });
-    } catch (e) { setError(reservaErrorText(e)); setBusy(false); }
+      }, { sedeId: faltaSede ? form.sedeId : null });
+    } catch (e) { setError(e.message === "sede_ocupada" ? "Esa sede ya tiene otro dueño." : reservaErrorText(e)); setBusy(false); }
   };
+
   const campo = "w-full px-3 py-2 rounded border text-sm";
+  const paso = (n, t) => <p className="text-xs uppercase tracking-wide text-teal-400">{n} · {t}</p>;
+  // Planes que se ofrecen: todos los de cuentas (organizador o complejo), activos o el que ya tiene
+  const planesCuenta = planes.filter((p) => p.para !== "publicidad" && (p.activo !== false || p.id === form.planId));
+  const desactivados = planes.filter((p) => p.para !== "publicidad" && p.activo === false && p.id !== form.planId).length;
+  const planesOtros = planes.filter((p) => p.para === form.tipo && (p.tipo_cobro || "mensual") === "mensual" && (p.activo !== false || p.id === form.planId));
+  const ve = seccionesDelPlan(plan);
+  const cuentaNombre = cuentas.find((o) => o.id === form.cuentaId)?.name;
+  const apagadas = [plan?.modulo_reservas && !funciones.reservas && "Reservas", plan?.modulo_cantina && !funciones.cantina && "Cantina"].filter(Boolean);
+  const mesAntes = sumarMeses(form.desde || hoy.slice(0, 7), -1);
 
   return (
-    <div className="border border-teal-700 rounded-lg p-3 space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Tipo</label>
-          <select value={form.tipo} onChange={(e) => setForm((f) => ({ ...f, tipo: e.target.value, refId: "" }))} className={campo} style={adminInput}>
-            {TIPOS_CLIENTE.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+    <div className="border border-teal-700 rounded-lg p-3 space-y-4">
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Tipo de cliente">
+        {[["cuenta", "Cuenta de la app"], ["publicidad", "Publicidad"], ["profe", "Profe"], ["otro", "Otro"]].map(([k, l]) => (
+          <button key={k} type="button" role="radio" aria-checked={form.tipo === k} onClick={() => setForm((f) => ({ ...f, tipo: k, refId: "", planId: k === "cuenta" ? f.planId : "" }))} className={`px-3 py-1.5 rounded-lg border text-sm ${form.tipo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+        ))}
+      </div>
+
+      {/* 1 · Quién */}
+      <div className="space-y-2">
+        {paso(1, form.tipo === "cuenta" ? "¿Qué cuenta?" : "¿Quién es?")}
+        {form.tipo === "cuenta" ? (
+          <>
+            <select value={form.cuentaId} onChange={(e) => elegirCuenta(e.target.value)} className={campo} style={adminInput} aria-label="Cuenta">
+              <option value="">Elegir la cuenta…</option>
+              {listaCuentas.map((o) => <option key={o.id} value={o.id}>{o.name}{o.username && o.username !== o.name ? ` (usuario ${o.username})` : ""}</option>)}
+            </select>
+            {form.cuentaId && <p className="text-xs text-teal-500">{suyos.length > 0 ? `Complejo${suyos.length === 1 ? "" : "s"}: ${suyos.map((x) => venues.find((v) => v.id === x.id)?.name || x.id).join(", ")}` : "Todavía no tiene complejo."}</p>}
+          </>
+        ) : form.tipo !== "otro" && (
+          <select value={form.refId} onChange={(e) => vincular(e.target.value)} className={campo} style={adminInput} aria-label="De la app">
+            <option value="">Elegir…</option>
+            {listaRef.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
           </select>
+        )}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input value={form.nombre} onChange={(e) => set("nombre", e.target.value)} maxLength={80} placeholder="Nombre para la caja" aria-label="Nombre" className={campo} style={adminInput} />
+          <input type="tel" value={form.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="WhatsApp (opcional)" aria-label="WhatsApp" className={campo} style={adminInput} />
         </div>
-        {form.tipo !== "otro" && (
-          <div>
-            <label className="block text-xs text-teal-400 mb-1">De la app</label>
-            <select value={form.refId} onChange={(e) => vincular(e.target.value)} className={campo} style={adminInput}>
-              <option value="">Elegir…</option>
-              {lista.map((o) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
+      </div>
+
+      {/* 2 · Plan */}
+      <div className="space-y-2">
+        {paso(2, "¿Qué plan?")}
+        {form.tipo === "cuenta" ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {planesCuenta.map((p) => (
+              <button key={p.id} type="button" onClick={() => elegirPlan(form.planId === p.id ? null : p)} aria-pressed={form.planId === p.id}
+                className={`text-left rounded-lg border p-2.5 ${form.planId === p.id ? "border-lime-400" : "border-teal-800 hover:border-teal-600"}`} style={form.planId === p.id ? { backgroundColor: `${BRAND.lime}14` } : undefined}>
+                <span className="block text-slate-100 font-semibold">{p.nombre}{p.precio != null && <span className="font-normal text-teal-300"> · {formatoPrecio(p.precio)}{p.tipo_cobro?.startsWith("por_torneo") ? " por torneo" : "/mes"}</span>}{p.activo === false && <span className="text-xs font-normal text-slate-400"> · no se ofrece</span>}</span>
+                <span className="block text-xs text-teal-500">{incluyePlan(p)}</span>
+              </button>
+            ))}
+            {planesCuenta.length === 0 && <p className="text-teal-400">No hay planes cargados: armalos en la pestaña "Planes".</p>}
+            {desactivados > 0 && <p className="sm:col-span-2 text-xs text-slate-500">Hay {desactivados} plan{desactivados === 1 ? "" : "es"} desactivado{desactivados === 1 ? "" : "s"}: se prenden en la pestaña "Planes".</p>}
+          </div>
+        ) : planesOtros.length > 0 ? (
+          <select value={form.planId} onChange={(e) => elegirPlan(planes.find((x) => x.id === e.target.value) || null)} className={campo} style={adminInput} aria-label="Plan">
+            <option value="">Sin plan</option>
+            {planesOtros.map((p) => <option key={p.id} value={p.id}>{p.nombre}{p.precio != null ? ` · ${formatoPrecio(p.precio)}/mes` : ""}</option>)}
+          </select>
+        ) : <p className="text-xs text-teal-500">Sin plan: solo la cuota.</p>}
+        {faltaSede && (
+          <div className="rounded-lg border border-amber-400/40 p-2.5 space-y-1.5">
+            <p className="text-xs text-amber-200">Este plan incluye {[plan.modulo_reservas && "Reservas", plan.modulo_cantina && "Cantina"].filter(Boolean).join(" y ")} y la cuenta todavía no tiene complejo. Elegí su sede del directorio: al guardar queda como su complejo.</p>
+            <select value={form.sedeId} onChange={(e) => set("sedeId", e.target.value)} className={campo} style={adminInput} aria-label="Sede del directorio">
+              <option value="">Elegir la sede…</option>
+              {sedes.map((v) => <option key={v.id} value={v.id}>{v.name}{v.address ? ` · ${v.address}` : ""}</option>)}
             </select>
           </div>
         )}
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Nombre</label>
-          <input value={form.nombre} onChange={(e) => set("nombre", e.target.value)} maxLength={80} className={campo} style={adminInput} />
-        </div>
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">WhatsApp (opcional)</label>
-          <input type="tel" value={form.telefono} onChange={(e) => set("telefono", e.target.value)} placeholder="Ej: 3446 123456" className={campo} style={adminInput} />
-        </div>
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Cuota mensual (vacío = sin cuota)</label>
-          <input inputMode="numeric" value={form.cuota} onChange={(e) => set("cuota", e.target.value)} placeholder="Ej: 20000" className={campo} style={adminInput} />
-        </div>
-        <div>
-          <label className="block text-xs text-teal-400 mb-1">Paga desde</label>
-          <input type="month" value={form.desde} onChange={(e) => set("desde", e.target.value)} className={campo} style={adminInput} />
-        </div>
       </div>
-      {(() => {
-        const opcionesPlan = planes.filter((pl) => pl.para === form.tipo && (pl.tipo_cobro || "mensual") === "mensual" && (pl.activo || pl.id === form.planId));
-        const elegir = (id) => {
-          const pl = planes.find((x) => x.id === id);
-          setForm((f) => ({ ...f, planId: id, cuota: pl?.precio != null ? String(Math.round(pl.precio)) : f.cuota }));
-        };
-        const plazo = (dias) => set("vence", sumarDias(hoyArgentina(), dias));
-        return (
-          <div className="rounded-lg border border-teal-800 p-3 space-y-3">
-            <p className="text-xs uppercase tracking-wide text-teal-400">Plan</p>
-            {opcionesPlan.length > 0 && (
-              <div>
-                <select value={form.planId} onChange={(e) => elegir(e.target.value)} className={campo} style={adminInput}>
-                  <option value="">Sin plan</option>
-                  {opcionesPlan.map((pl) => <option key={pl.id} value={pl.id}>{pl.nombre}{pl.precio != null ? ` · ${formatoPrecio(pl.precio)}/mes` : ""}</option>)}
-                </select>
-                {form.planId && <p className="text-xs text-teal-500 mt-1">{incluyePlan(planes.find((x) => x.id === form.planId))}</p>}
-              </div>
-            )}
-            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Modo">
-              {MODOS_PLAN.filter(([k]) => k !== "por_torneo" || form.tipo === "organizador").map(([k, l]) => (
-                <button key={k} type="button" role="radio" aria-checked={form.modo === k} onClick={() => set("modo", k)} className={`px-3 py-1.5 rounded-lg border text-sm ${form.modo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
-              ))}
-            </div>
-            {form.modo === "prueba" && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-teal-300">Prueba hasta</span>
-                <input type="date" value={form.vence} onChange={(e) => set("vence", e.target.value)} className="px-2 py-1.5 rounded border text-sm" style={adminInput} />
-                {[15, 30, 60].map((d) => <button key={d} type="button" onClick={() => plazo(d)} className="text-xs px-2 py-1 rounded border border-teal-800 text-teal-300">{d} días</button>)}
-              </div>
-            )}
-            {form.modo === "bonificado" && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-teal-300">Gratis hasta</span>
-                <input type="date" value={form.vence || ""} onChange={(e) => set("vence", e.target.value)} className="px-2 py-1.5 rounded border text-sm" style={adminInput} />
-                <button type="button" onClick={() => set("vence", "")} className="text-xs px-2 py-1 rounded border border-teal-800 text-teal-300">Sin fecha</button>
-              </div>
-            )}
-            {form.modo === "pago" && <p className="text-xs text-teal-500">Queda cubierto hasta el último mes de cuota que le cobres en "Caja del mes".</p>}
-            {form.modo === "por_torneo" && <p className="text-xs text-teal-500">No paga cuota: cada torneo que publica usa un crédito. Los créditos se los cargás desde la lista de clientes.</p>}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-              <label className="flex items-center gap-2 text-teal-300">Días de gracia al vencer <input inputMode="numeric" value={form.gracia} onChange={(e) => set("gracia", e.target.value)} className="w-16 px-2 py-1 rounded border text-sm" style={adminInput} /></label>
-              <label className="flex items-center gap-2 text-teal-300"><input type="checkbox" checked={form.suspendido} onChange={(e) => set("suspendido", e.target.checked)} /> Suspendido</label>
-            </div>
-            {form.tipo === "complejo" && form.planId && <p className="text-[11px] text-teal-500">Al guardar, los módulos del complejo (Torneos, Reservas, Cantina) quedan como dice el plan.</p>}
+
+      {/* 3 · Cómo paga */}
+      {form.pago !== "torneo" && (
+        <div className="space-y-2">
+          {paso(3, "¿Cómo paga?")}
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Cómo paga">
+            {[["mes", "Por mes"], ["gratis", "Gratis, sin cobrar"]].map(([k, l]) => (
+              <button key={k} type="button" role="radio" aria-checked={form.pago === k} onClick={() => set("pago", k)} className={`px-3 py-1.5 rounded-lg border text-sm ${form.pago === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+            ))}
           </div>
-        );
-      })()}
-      <input value={form.nota} onChange={(e) => set("nota", e.target.value)} maxLength={200} placeholder="Nota (opcional)" className={campo} style={adminInput} />
+          {form.pago === "mes" && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs text-teal-400">Cuota por mes
+                <input inputMode="numeric" value={form.cuota} onChange={(e) => set("cuota", e.target.value)} placeholder="$" className={`mt-1 ${campo}`} style={adminInput} />
+              </label>
+              <label className="text-xs text-teal-400">Paga desde
+                <input type="month" value={form.desde} onChange={(e) => set("desde", e.target.value)} className={`mt-1 ${campo}`} style={adminInput} />
+              </label>
+              <p className="sm:col-span-2 text-xs text-teal-500">{form.desde > hoy.slice(0, 7) ? `Gratis hasta fin de ${etiquetaMes(mesAntes).toLowerCase()}; desde ${etiquetaMes(form.desde).toLowerCase()} paga ${formatoPrecio(leerPrecio(form.cuota) || 0) || "la cuota"} por mes.` : `Paga ${formatoPrecio(leerPrecio(form.cuota) || 0) || "la cuota"} por mes desde ${etiquetaMes(form.desde).toLowerCase()}. Cada cuota que le cobres le corre el vencimiento un mes.`}</p>
+            </div>
+          )}
+          {form.pago === "gratis" && <p className="text-xs text-teal-500">No paga nada y no vence. Cuando quieras cobrarle, pasalo a "Por mes".</p>}
+        </div>
+      )}
+      {form.pago === "torneo" && <p className="text-xs text-teal-500">Paga cada torneo que publica: los créditos se cargan desde la lista de clientes con "+ Crédito".</p>}
+
+      {form.tipo === "cuenta" && plan && (
+        <div className="rounded-lg p-2.5 text-sm" style={{ border: `1px solid ${BRAND.lime}55`, backgroundColor: `${BRAND.lime}0d` }}>
+          <p className="text-slate-200">{cuentaNombre || "La cuenta"} va a ver: <span className="text-lime-400">{ve.si.join(", ") || "nada"}</span>.{ve.no.length > 0 && <span className="text-teal-400"> No va a ver {ve.no.join(" ni ")}.</span>}</p>
+          {apagadas.length > 0 && <p className="text-xs text-amber-300 mt-1">{apagadas.join(" y ")} está{apagadas.length > 1 ? "n" : ""} apagada{apagadas.length > 1 ? "s" : ""} en Funciones: no lo va a ver hasta que la{apagadas.length > 1 ? "s" : ""} prendas.</p>}
+        </div>
+      )}
+
+      <button type="button" onClick={() => setMas(!mas)} className="text-xs text-teal-400 underline">{mas ? "Menos opciones" : "Más opciones (gracia, suspender, nota)"}</button>
+      {mas && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+            <label className="flex items-center gap-2 text-teal-300">Días de gracia al vencer <input inputMode="numeric" value={form.gracia} onChange={(e) => set("gracia", e.target.value)} className="w-16 px-2 py-1 rounded border text-sm" style={adminInput} /></label>
+            <label className="flex items-center gap-2 text-teal-300"><input type="checkbox" checked={form.suspendido} onChange={(e) => set("suspendido", e.target.checked)} /> Suspendido (deja de verse en la web)</label>
+          </div>
+          <input value={form.nota} onChange={(e) => set("nota", e.target.value)} maxLength={200} placeholder="Nota (opcional)" className={campo} style={adminInput} />
+        </div>
+      )}
       {error && <p className="text-red-400">{error}</p>}
       <div className="flex gap-3 items-center">
         <button type="button" disabled={busy} onClick={guardar} className="px-4 py-2 rounded font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{busy ? "Guardando…" : inicial ? "Guardar cambios" : "Agregar cliente"}</button>
@@ -16309,13 +16732,13 @@ function ClienteForm({ inicial, opciones, clientes, planes = [], onGuardar, onCa
   );
 }
 
-function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], venues = [] }) {
+function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], venues = [], vistaInicial = "mes" }) {
   const mesHoy = hoyArgentina().slice(0, 7);
   const [mes, setMes] = useState(mesHoy);
   const [clientes, setClientes] = useState(null);
   const [movs, setMovs] = useState(null);
   const [error, setError] = useState("");
-  const [vista, setVista] = useState("mes"); // mes | clientes | planes
+  const [vista, setVista] = useState(vistaInicial); // mes | clientes | planes
   const [planes, setPlanes] = useState([]);
   const [creditos, setCreditos] = useState([]);
   const [cargandoCredito, setCargandoCredito] = useState(null); // { clienteId, tipo, monto, medio, cobrar }
@@ -16325,6 +16748,9 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
   const [form, setForm] = useState({ monto: "", medio: "transferencia", fecha: hoyArgentina(), concepto: "", clienteId: "" });
   const [busy, setBusy] = useState(false);
   const [borrando, setBorrando] = useState(null);
+  const [complejosApp, setComplejosApp] = useState([]); // filas de complejos (dueño y módulos)
+  const funciones = React.useContext(FuncionesContext);
+  const cuentas = organizers.filter((o) => o.role !== "creador");
 
   const opciones = {
     publicidad: ads.map((a) => ({ id: a.id, nombre: a.name })),
@@ -16344,6 +16770,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
       setClientes(cl); setMovs(mv); setError("");
       setPlanes((await supabaseTable("plataforma_planes?order=orden.asc,created_at.asc", { accessToken }).catch(() => [])) || []);
       setCreditos((await supabaseTable("plataforma_creditos?order=created_at.asc", { accessToken }).catch(() => [])) || []);
+      setComplejosApp((await supabaseTable("complejos?select=id,dueno_id,reservas_habilitadas,modulo_torneos,modulo_reservas,modulo_cantina", { accessToken }).catch(() => [])) || []);
     } catch { setError("No se pudo cargar la caja. Revisá la conexión."); }
   }, [mes, accessToken]);
   useEffect(() => { setMovs(null); load(); }, [load]);
@@ -16360,18 +16787,27 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
   const gastos = suma(delMes.filter((m) => m.tipo === "gasto"));
   const porCobrar = cuotas.reduce((s, q) => s + q.debe, 0);
 
-  const guardarCliente = async (body) => {
-    if (editando === "nuevo") await supabaseTable("plataforma_clientes", { method: "POST", body, accessToken, prefer: "return=minimal" });
-    else await supabaseTable(`plataforma_clientes?id=eq.${editando.id}`, { method: "PATCH", body, accessToken, prefer: "return=minimal" });
-    // Un complejo con plan: sus módulos quedan como dice el plan
+  const guardarCliente = async (body, { sedeId = null } = {}) => {
     const plan = planes.find((pl) => pl.id === body.plan_id);
     const modulos = plan && { modulo_torneos: plan.modulo_torneos, modulo_reservas: plan.modulo_reservas, modulo_cantina: plan.modulo_cantina };
+    // Sede que pasa a ser el complejo de la cuenta: se controla antes de guardar nada
+    const sede = sedeId ? complejosApp.find((x) => x.id === sedeId) : null;
+    if (sede && sede.dueno_id && sede.dueno_id !== body.ref_id) throw new Error("sede_ocupada");
+    if (editando === "nuevo") await supabaseTable("plataforma_clientes", { method: "POST", body, accessToken, prefer: "return=minimal" });
+    else await supabaseTable(`plataforma_clientes?id=eq.${editando.id}`, { method: "PATCH", body, accessToken, prefer: "return=minimal" });
+    if (sedeId && body.tipo === "organizador" && body.ref_id) {
+      const fila = { dueno_id: body.ref_id, reservas_habilitadas: true, ...(modulos || {}) };
+      if (sede) await supabaseTable(`complejos?id=eq.${encodeURIComponent(sedeId)}`, { method: "PATCH", body: fila, accessToken, prefer: "return=minimal" });
+      else await supabaseTable("complejos", { method: "POST", body: { id: sedeId, ...fila }, accessToken, prefer: "return=minimal" });
+    }
+    // Clientes viejos de tipo complejo: sus módulos quedan como dice el plan
     if (body.tipo === "complejo" && body.ref_id && plan) {
       await supabaseTable(`complejos?id=eq.${encodeURIComponent(body.ref_id)}`, { method: "PATCH", body: modulos, accessToken, prefer: "return=minimal" }).catch(() => {});
     }
-    // Un organizador con plan: lo mismo en los complejos de los que es dueño, salvo los que tienen un plan propio
+    // Una cuenta con plan: lo mismo en todos los complejos de los que es dueña (salvo los que todavía
+    // tienen un cliente viejo propio de tipo complejo con plan)
     if (body.tipo === "organizador" && body.ref_id && plan) {
-      const conPlanPropio = (clientes || []).filter((c) => c.tipo === "complejo" && c.ref_id && c.plan_id && c.activo !== false).map((c) => c.ref_id);
+      const conPlanPropio = (clientes || []).filter((c) => c.id !== editando?.id && c.tipo === "complejo" && c.ref_id && c.plan_id && c.activo !== false).map((c) => c.ref_id);
       const excluir = conPlanPropio.length ? `&id=not.in.(${conPlanPropio.map(encodeURIComponent).join(",")})` : "";
       await supabaseTable(`complejos?dueno_id=eq.${encodeURIComponent(body.ref_id)}${excluir}`, { method: "PATCH", body: modulos, accessToken, prefer: "return=minimal" }).catch(() => {});
     }
@@ -16437,6 +16873,23 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
       ))}
     </div>
   );
+  const formCobro = (q) => (
+    <div className="mt-3 space-y-2">
+      <div className="flex flex-wrap gap-2">
+        <input inputMode="numeric" value={form.monto} onChange={(e) => setForm({ ...form, monto: e.target.value })} aria-label="Monto" className="w-32 px-3 py-2 rounded-lg border text-base" style={adminInput} />
+        <input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} aria-label="Fecha de cobro" className="px-3 py-2 rounded-lg border text-base" style={adminInput} />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {MEDIOS_COBRO.map(([m, l]) => (
+          <button key={m} type="button" onClick={() => setForm((f) => ({ ...f, medio: m }))} className={`px-3 py-1.5 rounded-lg border ${form.medio === m ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+        ))}
+      </div>
+      <div className="flex gap-3 items-center">
+        <button type="button" disabled={busy} onClick={() => cobrarCuota(q)} className="px-4 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Registrar cobro</button>
+        <button type="button" onClick={() => setCobrando(null)} className="text-teal-400">Cancelar</button>
+      </div>
+    </div>
+  );
   const tarjeta = (label, valor, color) => (
     <div className="rounded-xl p-3 text-center" style={{ border: `1px solid ${color}55`, backgroundColor: "rgba(8,18,24,0.7)" }}>
       <p className="text-[11px] uppercase text-teal-400">{label}</p>
@@ -16456,6 +16909,13 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
         <PlanesEditor planes={planes} clientes={clientes || []} accessToken={accessToken} onChanged={load} />
       ) : vista === "clientes" ? (
         <div className="space-y-3">
+          {clientes && movs && (
+            <div className="grid grid-cols-3 gap-2">
+              {tarjeta(`Entra en ${etiquetaMes(mes).toLowerCase()}`, cuotas.reduce((s, q) => s + Number(q.c.cuota_mensual), 0), BRAND.cyan)}
+              {tarjeta("Cobrado", cuotas.reduce((s, q) => s + Math.min(q.pagado, Number(q.c.cuota_mensual)), 0), BRAND.lime)}
+              {tarjeta("Falta cobrar", porCobrar, porCobrar > 0 ? "#f87171" : BRAND.lime)}
+            </div>
+          )}
           {clientes && clientes.length > 0 && (() => {
             const conteo = {};
             clientes.forEach((c) => { const e = estadoCliente(c, hoyArgentina()).estado; conteo[e] = (conteo[e] || 0) + 1; });
@@ -16489,7 +16949,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
             </div>
           )}
           {editando ? (
-            <ClienteForm inicial={editando === "nuevo" ? null : editando} opciones={opciones} clientes={clientes || []} planes={planes} onGuardar={guardarCliente} onCancelar={() => setEditando(null)} />
+            <ClienteForm inicial={editando === "nuevo" ? null : editando} opciones={opciones} clientes={clientes || []} planes={planes} cuentas={cuentas} complejos={complejosApp} venues={venues} funciones={funciones} onGuardar={guardarCliente} onCancelar={() => setEditando(null)} />
           ) : (
             <button type="button" onClick={() => setEditando("nuevo")} className="px-4 py-2 rounded font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>+ Agregar cliente</button>
           )}
@@ -16513,10 +16973,33 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
                         );
                       })()}
                       {c.telefono && ["por_vencer", "en_gracia", "vencido"].includes(estadoCliente(c, hoyArgentina()).estado) && (
-                        <a href={waLink(c.telefono, `Hola! Te escribimos de Smash Point: tu plan ${estadoCliente(c, hoyArgentina()).estado === "por_vencer" ? "está por vencer" : "está vencido"}. Cuando quieras te pasamos los datos para renovarlo. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="text-[11px] underline text-lime-400">Recordarle por WhatsApp</a>
+                        <a href={waLink(c.telefono, `Hola! Te escribimos de KlubikApp: tu plan ${estadoCliente(c, hoyArgentina()).estado === "por_vencer" ? "está por vencer" : "está vencido"}. Cuando quieras te pasamos los datos para renovarlo. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="text-[11px] underline text-lime-400">Recordarle por WhatsApp</a>
                       )}
                     </div>
-                    <p className="text-xs text-teal-400">{c.cuota_mensual != null ? `${formatoPrecio(c.cuota_mensual)} por mes desde ${etiquetaMes(c.desde).toLowerCase()}` : "Sin cuota (cobros sueltos)"}{!c.activo && " · dado de baja"}{c.nota && ` · ${c.nota}`}</p>
+                    <p className="text-xs text-teal-400">{c.modo === "por_torneo" ? "Paga por torneo" : c.cuota_mensual != null ? (c.desde > mesHoy ? `Gratis hasta fin de ${etiquetaMes(sumarMeses(c.desde, -1)).toLowerCase()} · después ${formatoPrecio(c.cuota_mensual)} por mes` : `${formatoPrecio(c.cuota_mensual)} por mes desde ${etiquetaMes(c.desde).toLowerCase()}`) : "Gratis, sin cuota"}{!c.activo && " · dado de baja"}{c.nota && ` · ${c.nota}`}</p>
+                    {(c.tipo === "organizador" || c.tipo === "complejo") && (() => {
+                      const pl = planes.find((x) => x.id === c.plan_id);
+                      if (!pl) return <p className="text-xs text-amber-300 mt-1">Sin plan: ve lo que tenga marcado su complejo. Editalo y elegí un plan.</p>;
+                      const ve = seccionesDelPlan(pl);
+                      const cuenta = c.tipo === "organizador" ? cuentas.find((o) => o.id === c.ref_id) : null;
+                      const sinComplejo = c.tipo === "organizador" && planNecesitaComplejo(pl) && !complejosApp.some((x) => x.dueno_id === c.ref_id);
+                      return (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {c.tipo === "complejo" && <span className="text-[11px] text-amber-300 mr-1">Cliente viejo por complejo: al editarlo pasa a su cuenta ·</span>}
+                          {cuenta && <span className="text-[11px] text-teal-500 mr-1">cuenta {cuenta.name} ·</span>}
+                          {ve.si.map((s) => <span key={s} className="text-[11px] px-2 py-0.5 rounded-full border border-teal-800 text-slate-200">{s}</span>)}
+                          {ve.no.map((s) => <span key={s} className="text-[11px] px-2 py-0.5 rounded-full border border-teal-900 text-slate-500 line-through">{s}</span>)}
+                          {sinComplejo && <span className="text-[11px] text-amber-300 ml-1">· le falta el complejo: editalo y elegí la sede</span>}
+                        </div>
+                      );
+                    })()}
+                    {(() => {
+                      const q = cuotas.find((x) => x.c.id === c.id);
+                      if (!q || q.debe <= 0) return null;
+                      return cobrando === c.id ? formCobro(q) : (
+                        <button type="button" onClick={() => abrirCuota(q)} className="mt-2 px-3 py-1.5 rounded-lg font-semibold text-xs" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar {etiquetaMes(mes).toLowerCase()} {formatoPrecio(q.debe)}</button>
+                      );
+                    })()}
                   </div>
                   <button type="button" onClick={() => run(() => supabaseTable(`plataforma_clientes?id=eq.${c.id}`, { method: "PATCH", body: { activo: !c.activo }, accessToken, prefer: "return=minimal" }))} className="text-xs text-teal-300 underline">{c.activo ? "Dar de baja" : "Reactivar"}</button>
                   <button type="button" onClick={() => setEditando(c)} className="text-xs text-lime-400">Editar</button>
@@ -16564,7 +17047,7 @@ function CajaPlataforma({ accessToken, ads = [], organizers = [], coaches = [], 
                           {q.debe > 0 && cobrando !== q.c.id && <button type="button" onClick={() => abrirCuota(q)} className="px-3 py-1.5 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar</button>}
                         </div>
                         {q.debe > 0 && q.c.telefono && cobrando !== q.c.id && (
-                          <a href={waLink(q.c.telefono, `Hola ${q.c.nombre}, te recordamos la cuota de Smash Point de ${etiquetaMes(mes).toLowerCase()}: ${formatoPrecio(q.debe)}. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="inline-block mt-1 text-xs text-lime-400 underline">Recordar por WhatsApp</a>
+                          <a href={waLink(q.c.telefono, `Hola ${q.c.nombre}, te recordamos la cuota de KlubikApp de ${etiquetaMes(mes).toLowerCase()}: ${formatoPrecio(q.debe)}. ¡Gracias!`)} target="_blank" rel="noopener noreferrer" className="inline-block mt-1 text-xs text-lime-400 underline">Recordar por WhatsApp</a>
                         )}
                         {cobrando === q.c.id && (
                           <div className="mt-3 space-y-2">
@@ -17116,6 +17599,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
   const [abierto, setAbierto] = useState(null); // clave del cliente
   const [nueva, setNueva] = useState(null); // { nombre, telefono } de la cuenta que se está creando
   const [busy, setBusy] = useState(false);
+  const [editTope, setEditTope] = useState(null); // texto del tope general que se está escribiendo
   const nombreComplejo = (id) => venues.find((v) => v.id === id)?.name || "el complejo";
   const conCuentas = verCuentas && (!cantinaIds || cantinaIds.includes(complejoId));
 
@@ -17126,11 +17610,21 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
       traerTodo(`reservas?complejo_id=eq.${c}&tipo=eq.turno&fecha=gte.${sumarDias(hoy, -180)}&select=id,nombre,telefono,fecha,inicio,fin,estado,no_vino,precio,medio_pago,medio_pago2,monto_pago2,cancha_id,serie_id&order=fecha.desc`, accessToken).catch(() => []), // sin permiso de agenda, solo las cuentas
       conCuentas ? supabaseRpc("cuentas_con_saldo", { p_complejo: complejoId }, accessToken).catch(() => []) : Promise.resolve([]),
       supabaseTable(`canchas?complejo_id=eq.${c}&select=id,nombre`),
-    ]).then(([reservas, cuentas, canchas]) => { if (vivo) { setDatos({ reservas, cuentas: cuentas || [], canchas }); setError(""); } })
+      conCuentas ? supabaseTable(`complejos?id=eq.${c}&select=tope_fiado`).catch(() => []) : Promise.resolve([]),
+    ]).then(([reservas, cuentas, canchas, [cx]]) => { if (vivo) { setDatos({ reservas, cuentas: cuentas || [], canchas, topeGeneral: cx?.tope_fiado != null ? Number(cx.tope_fiado) : null }); setError(""); } })
       .catch(() => { if (vivo) setError("No se pudieron cargar los clientes. Revisá la conexión."); });
     return () => { vivo = false; };
   }, [complejoId, accessToken, conCuentas, hoy, recarga]);
   const recargar = () => setRecarga((n) => n + 1);
+  const guardarTopeGeneral = async () => {
+    const texto = (editTope || "").trim();
+    const valor = texto === "" ? null : leerPrecio(texto);
+    if (texto !== "" && !(valor > 0)) { setError("Escribí el tope en pesos, o dejalo vacío para no tener tope."); return; }
+    setBusy(true); setError("");
+    try { await supabaseRpc("poner_tope_fiado", { p_complejo: complejoId, p_tope: valor }, accessToken); setEditTope(null); recargar(); }
+    catch (e) { setError(reservaErrorText(e)); }
+    finally { setBusy(false); }
+  };
 
   // Cuenta nueva: para alguien que todavía no está en la lista, o desde la ficha de un cliente sin
   // cuenta. Devuelve la clave con que queda en la lista (para abrir su ficha), o null si no se pudo.
@@ -17161,6 +17655,8 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
   const cliente = clientes.find((c) => c.clave === abierto);
 
   const cuentaDe = (c) => (c?.cuentaId ? datos.cuentas.find((x) => x.id === c.cuentaId) || null : null);
+  // ¿Pasó su tope de fiado? (el propio de la cuenta o el general)
+  const pasoTope = (c) => { const t = topeDe(cuentaDe(c)?.tope, datos?.topeGeneral); return t != null && c.deuda > t; };
   const totalDeuda = clientes.reduce((s, c) => s + c.deuda, 0);
 
   if (cliente) {
@@ -17168,7 +17664,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
       <FichaCliente
         cliente={cliente} canchas={datos.canchas} venueName={nombreComplejo(complejoId)} hoy={hoy} onBack={() => setAbierto(null)}
         conCuentas={conCuentas} cuenta={cuentaDe(cliente)} complejoId={complejoId} accessToken={accessToken} esDueno={esDueno}
-        busy={busy} error={error} onCuentaCambio={recargar} onAbrirCuenta={() => crearCuenta({ nombre: cliente.nombre, telefono: cliente.telefono || "" })}
+        busy={busy} error={error} onCuentaCambio={recargar} topeGeneral={datos.topeGeneral} onAbrirCuenta={() => crearCuenta({ nombre: cliente.nombre, telefono: cliente.telefono || "" })}
       />
     );
   }
@@ -17190,6 +17686,20 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
             {/* Sin acceso a las cuentas no hay deudas para mostrar */}
             {conCuentas && <TarjetaResumen titulo="Deben" tono="rojo" valor={String(deben)} detalle={`${formatoPrecio(totalDeuda) || "$0"} de cantina e inscripciones`} onClick={() => setFiltro("deben")} />}
           </div>
+          {conCuentas && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-teal-400">
+              <span>Tope de fiado general: <span className="text-slate-200">{datos.topeGeneral != null ? formatoPrecio(datos.topeGeneral) : "sin tope"}</span></span>
+              {esDueno && editTope === null && <button type="button" onClick={() => setEditTope(datos.topeGeneral != null ? String(Math.round(datos.topeGeneral)) : "")} className="text-lime-400 underline">Cambiar</button>}
+              {editTope !== null && (
+                <>
+                  <input value={editTope} onChange={(e) => setEditTope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardarTopeGeneral(); }} inputMode="numeric" placeholder="Ej: 30000 (vacío = sin tope)" aria-label="Tope de fiado general" className="w-52 px-3 py-1.5 rounded-lg border text-base" style={adminInput} autoFocus />
+                  <button type="button" disabled={busy} onClick={guardarTopeGeneral} className="px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Guardar</button>
+                  <button type="button" onClick={() => setEditTope(null)} className="text-teal-400">Cancelar</button>
+                  <span className="basis-full text-teal-500">Vale para todas las cuentas; a cada cliente le podés poner otro desde su ficha. Al pasarlo, el Mostrador avisa pero deja cargar.</span>
+                </>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2 items-center">
             {FILTROS_CLIENTES.filter(([k]) => k !== "deben" || conCuentas).map(([k, l]) => (
               <button key={k} type="button" onClick={() => setFiltro(k)} className={`px-3 py-1.5 rounded-full border ${filtro === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
@@ -17231,7 +17741,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
                         <td className="px-3 py-2.5 text-right tabular-nums">{c.turnos}{c.proximos > 0 && <span className="text-xs text-lime-400"> +{c.proximos}</span>}</td>
                         <td className={`px-3 py-2.5 ${noVienenHace(c) ? "text-amber-300" : "text-teal-300"}`}>{ultima(c)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">{formatoPrecio(c.gastado) || "$0"}</td>
-                        {conCuentas && <td className="px-3 py-2.5 text-right tabular-nums">{c.deuda > 0 ? <span className="text-red-300 font-semibold">{formatoPrecio(c.deuda)}</span> : <span className="text-teal-600">—</span>}</td>}
+                        {conCuentas && <td className="px-3 py-2.5 text-right tabular-nums">{c.deuda > 0 ? <span className="text-red-300 font-semibold">{formatoPrecio(c.deuda)}{pasoTope(c) && <span className="block text-[11px] font-normal text-amber-300">pasó el tope</span>}</span> : <span className="text-teal-600">—</span>}</td>}
                       </tr>
                     ))}
                   </tbody>
@@ -17245,7 +17755,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
                         <span className="block text-slate-100 truncate">{c.nombre}</span>
                         <span className={`block text-xs ${noVienenHace(c) ? "text-amber-300" : "text-teal-500"}`}>{c.turnos} turno{c.turnos === 1 ? "" : "s"} · {ultima(c)}{c.proximos > 0 ? ` · ${c.proximos} próximo${c.proximos === 1 ? "" : "s"}` : ""}</span>
                       </span>
-                      {c.deuda > 0 && <span className="text-xs font-semibold text-red-300 shrink-0">Debe {formatoPrecio(c.deuda)}</span>}
+                      {c.deuda > 0 && <span className="text-xs font-semibold text-red-300 shrink-0 text-right">Debe {formatoPrecio(c.deuda)}{pasoTope(c) && <span className="block font-normal text-amber-300">pasó el tope</span>}</span>}
                     </button>
                   </li>
                 ))}
@@ -17260,7 +17770,7 @@ function ClientesPanel({ complejos, venues, accessToken, esDueno = false, verCue
 }
 
 /* Ficha de un cliente: sus números, su cuenta de la cantina (con conCuentas) y sus turnos */
-function FichaCliente({ cliente: c, canchas, venueName, hoy, onBack, conCuentas = false, cuenta = null, complejoId, accessToken, esDueno, busy, error, onCuentaCambio, onAbrirCuenta }) {
+function FichaCliente({ cliente: c, canchas, venueName, hoy, onBack, conCuentas = false, cuenta = null, complejoId, accessToken, esDueno, busy, error, onCuentaCambio, onAbrirCuenta, topeGeneral = null }) {
   const nombreCancha = (id) => canchas.find((x) => x.id === id)?.nombre || "Cancha";
   const ahora = Date.now();
   const pasados = c.historial.filter((r) => yaEmpezo(r, hoy, ahora)).slice(0, 12);
@@ -17295,7 +17805,7 @@ function FichaCliente({ cliente: c, canchas, venueName, hoy, onBack, conCuentas 
       {conCuentas && (
         <section className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
           {cuenta ? (
-            <CuentaDetalle key={cuenta.id} cuenta={cuenta} complejoId={complejoId} complejoNombre={venueName} accessToken={accessToken} esDueno={esDueno} onChanged={onCuentaCambio} />
+            <CuentaDetalle key={cuenta.id} cuenta={cuenta} complejoId={complejoId} complejoNombre={venueName} accessToken={accessToken} esDueno={esDueno} onChanged={onCuentaCambio} topeGeneral={topeGeneral} />
           ) : (
             <div className="space-y-2">
               <h3 className="text-sm uppercase tracking-wide text-teal-400">Cuenta de la cantina</h3>
@@ -17482,6 +17992,8 @@ function ReportesPanel({ organizer, complejos, complejosReservas, complejosCanti
             </div>
           </section>
 
+          <ReporteBonificado organizer={organizer} complejosReservas={complejosReservas} complejos={complejos} mesInicial={mes} />
+
           {datos.productos.length > 0 && (
             <section className="rounded-xl border border-teal-800 p-4 space-y-2" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -17509,6 +18021,144 @@ function ReportesPanel({ organizer, complejos, complejosReservas, complejosCanti
   );
 }
 
+/* Bonificado (ver 20261054_dos_medios_y_bonificado.sql): lo que se dio por pagado sin plata, por mes o
+   por día, dividido en Inscripciones (pagos de torneos), Turnos (la parte bonificada de cada turno),
+   Mostrador (pagos de cuentas de clientes de la cantina) y, si hay, Clases (cuotas). No es plata: por
+   eso no está en Ingresos. */
+function ReporteBonificado({ organizer, complejos, complejosReservas, mesInicial }) {
+  const accessToken = organizer.accessToken;
+  const hoy = hoyArgentina();
+  const [modo, setModo] = useState("mes"); // mes | dia
+  const [mes, setMes] = useState(mesInicial || hoy.slice(0, 7));
+  const [dia, setDia] = useState(hoy);
+  const [datos, setDatos] = useState(null);
+  const [error, setError] = useState("");
+  const [abierto, setAbierto] = useState(null); // grupo con el detalle abierto
+  useEffect(() => { if (mesInicial) setMes(mesInicial); }, [mesInicial]);
+  const lista = (cs) => cs.map((c) => encodeURIComponent(c.id)).join(",");
+  const idsTodos = lista(complejos);
+  const idsReservas = lista(complejosReservas);
+  const desde = modo === "mes" ? `${mes}-01` : dia;
+  const hasta = modo === "mes" ? sumarDias(`${sumarMeses(mes, 1)}-01`, -1) : dia;
+
+  useEffect(() => {
+    let vivo = true;
+    setDatos(null);
+    const enAr = (x) => encodeURIComponent(`${x}T00:00:00-03:00`);
+    const creado = `created_at=gte.${enAr(desde)}&created_at=lt.${enAr(sumarDias(hasta, 1))}`;
+    const nada = Promise.resolve([]);
+    const suave = (pr) => pr.catch(() => []);
+    Promise.all([
+      suave(traerTodo(`pagos_inscripcion?organizador_id=eq.${organizer.id}&medio=eq.bonificado&${creado}&select=monto,created_at,torneo_id,categoria_id,pareja_id,jugador&order=created_at.asc`, accessToken)),
+      idsReservas ? suave(traerTodo(`reservas?complejo_id=in.(${idsReservas})&tipo=in.(turno,clase)&estado=eq.confirmada&or=(medio_pago.eq.bonificado,medio_pago2.eq.bonificado)&fecha=gte.${desde}&fecha=lte.${hasta}&select=tipo,fecha,inicio,nombre,precio,medio_pago,medio_pago2,monto_pago2,cancha_id&order=fecha.asc,inicio.asc`, accessToken)) : nada,
+      idsTodos ? suave(traerTodo(`cuenta_pagos?complejo_id=in.(${idsTodos})&medio=eq.bonificado&${creado}&select=monto,created_at,cuenta_id&order=created_at.asc`, accessToken)) : nada,
+      idsReservas ? suave(traerTodo(`cuotas_alumnos?complejo_id=in.(${idsReservas})&medio=eq.bonificado&${creado}&select=monto,created_at,periodo,alumno_id&order=created_at.asc`, accessToken)) : nada,
+    ]).then(async ([ins, turnos, cuentas, cuotas]) => {
+      // Nombres: torneos y jugadores, canchas, cuentas y alumnos
+      const unicos = (xs) => [...new Set(xs.filter(Boolean))];
+      const torneoIds = unicos(ins.map((p) => p.torneo_id));
+      const cuentaIds = unicos(cuentas.map((p) => p.cuenta_id));
+      const alumnoIds = unicos(cuotas.map((q) => q.alumno_id));
+      const canchaIds = unicos(turnos.map((r) => r.cancha_id));
+      const [torneos, nombresCuentas, alumnos, canchas] = await Promise.all([
+        torneoIds.length ? suave(supabaseTable(`torneos?id=in.(${torneoIds.map(encodeURIComponent).join(",")})&select=id,datos`, { accessToken })) : nada,
+        cuentaIds.length ? suave(supabaseTable(`cuentas?id=in.(${cuentaIds.join(",")})&select=id,nombre`, { accessToken })) : nada,
+        alumnoIds.length ? suave(supabaseTable(`alumnos?id=in.(${alumnoIds.join(",")})&select=id,nombre`, { accessToken })) : nada,
+        canchaIds.length ? suave(supabaseTable(`canchas?id=in.(${canchaIds.join(",")})&select=id,nombre`, { accessToken })) : nada,
+      ]);
+      if (!vivo) return;
+      const fAr = (iso) => fechaArgentina(iso);
+      const hora = (iso) => new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
+      const jugador = (p) => {
+        const t = torneos.find((x) => x.id === p.torneo_id)?.datos;
+        const c = (t?.categories || []).find((x) => x.id === p.categoria_id);
+        const par = (c?.pairs || []).find((x) => x.id === p.pareja_id);
+        const nombre = c && par ? jugadoresDePareja(c, par).find((j) => j.jugador === p.jugador)?.nombre : null;
+        return { nombre: nombre || `Jugador ${p.jugador}`, detalle: [t?.name, c?.name].filter(Boolean).join(" · ") };
+      };
+      const grupos = [
+        { clave: "inscripciones", titulo: "Inscripciones", filas: ins.map((p) => ({ fecha: fAr(p.created_at), ...jugador(p), monto: Number(p.monto) })) },
+        { clave: "turnos", titulo: "Turnos", filas: turnos.filter((r) => r.tipo === "turno").map((r) => ({
+          fecha: r.fecha, nombre: r.nombre || "Sin nombre",
+          detalle: `${canchas.find((c) => c.id === r.cancha_id)?.nombre || "Cancha"} · ${hora(r.inicio)}${r.medio_pago === "bonificado" && !r.medio_pago2 ? " · todo bonificado" : " · una parte"}`,
+          monto: partesCobroTurno(r).filter((x) => x.medio === "bonificado").reduce((s, x) => s + x.monto, 0),
+        })) },
+        { clave: "mostrador", titulo: "Mostrador", nota: "Pagos de cuentas de clientes de la cantina", filas: cuentas.map((p) => ({ fecha: fAr(p.created_at), nombre: nombresCuentas.find((c) => c.id === p.cuenta_id)?.nombre || "Cuenta", detalle: `Cuenta · ${hora(p.created_at)}`, monto: Number(p.monto) })) },
+        { clave: "clases", titulo: "Clases", filas: [
+          ...cuotas.map((q) => ({ fecha: fAr(q.created_at), nombre: alumnos.find((a) => a.id === q.alumno_id)?.nombre || "Alumno", detalle: `Cuota ${etiquetaMes(q.periodo)}`, monto: Number(q.monto) })),
+          ...turnos.filter((r) => r.tipo === "clase").map((r) => ({ fecha: r.fecha, nombre: r.nombre || "Clase", detalle: `Clase · ${hora(r.inicio)}`, monto: partesCobroTurno(r).filter((x) => x.medio === "bonificado").reduce((s, x) => s + x.monto, 0) })),
+        ] },
+      ].map((g) => ({ ...g, filas: g.filas.sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)), total: g.filas.reduce((s, x) => s + x.monto, 0) }));
+      setDatos(grupos);
+      setError("");
+    }).catch(() => { if (vivo) setError("No se pudo cargar lo bonificado."); });
+    return () => { vivo = false; };
+  }, [desde, hasta, organizer.id, accessToken, idsTodos, idsReservas]);
+
+  // Inscripciones, Turnos y Mostrador siempre; Clases solo si hay algo
+  const visibles = (datos || []).filter((g) => g.clave !== "clases" || g.filas.length > 0);
+  const total = visibles.reduce((s, g) => s + g.total, 0);
+  const diaCorto = (x) => `${x.slice(8, 10)}/${x.slice(5, 7)}`;
+  const chip = (activo) => `px-3 py-1 rounded-full border text-xs ${activo ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`;
+
+  return (
+    <section className="rounded-xl border border-teal-800 p-4 space-y-3" style={{ backgroundColor: "rgba(8,18,24,0.6)" }} aria-labelledby="titulo-bonificado">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="titulo-bonificado" className="flex-1 text-sm uppercase tracking-wide text-teal-400">Bonificado <span className="normal-case tracking-normal text-teal-600">· no es plata, no entra en Ingresos</span></h2>
+        <span className="flex gap-1">
+          <button type="button" onClick={() => setModo("mes")} className={chip(modo === "mes")} aria-pressed={modo === "mes"}>Mes</button>
+          <button type="button" onClick={() => setModo("dia")} className={chip(modo === "dia")} aria-pressed={modo === "dia"}>Día</button>
+        </span>
+        {modo === "mes" ? (
+          <span className="flex items-center gap-1">
+            <button type="button" onClick={() => setMes(sumarMeses(mes, -1))} className="px-2 py-0.5 rounded border border-teal-800 text-teal-300" aria-label="Mes anterior">‹</button>
+            <span className="min-w-[7.5rem] text-center text-teal-100 capitalize">{etiquetaMes(mes)}</span>
+            <button type="button" disabled={mes >= hoy.slice(0, 7)} onClick={() => setMes(sumarMeses(mes, 1))} className="px-2 py-0.5 rounded border border-teal-800 text-teal-300 disabled:opacity-30" aria-label="Mes siguiente">›</button>
+          </span>
+        ) : (
+          <input type="date" value={dia} max={hoy} onChange={(e) => e.target.value && setDia(e.target.value)} aria-label="Día" className="px-2 py-1 rounded border text-sm" style={adminInput} />
+        )}
+      </div>
+      {error && <p className="text-red-400">{error}</p>}
+      {datos === null ? (!error && <p className="opacity-60">Cargando…</p>) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <TarjetaResumen titulo="Total bonificado" tono="ambar" valor={formatoPrecio(total) || "$0"} detalle={modo === "mes" ? etiquetaMes(mes) : etiquetaFecha(dia)} />
+            {visibles.map((g) => (
+              <TarjetaResumen key={g.clave} titulo={g.titulo} tono="gris" valor={formatoPrecio(g.total) || "$0"} detalle={`${g.filas.length} ${g.filas.length === 1 ? "vez" : "veces"}`}
+                onClick={g.filas.length ? () => setAbierto(abierto === g.clave ? null : g.clave) : undefined} />
+            ))}
+          </div>
+          {total === 0 ? <p className="text-teal-500">No se bonificó nada {modo === "mes" ? "este mes" : "ese día"}.</p> : (
+            <div className="space-y-3">
+              {visibles.filter((g) => g.filas.length > 0).map((g) => (
+                <div key={g.clave} className="rounded-lg border border-teal-900">
+                  <button type="button" onClick={() => setAbierto(abierto === g.clave ? null : g.clave)} aria-expanded={abierto === g.clave}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-white/5">
+                    <span className="text-slate-100 font-semibold">{g.titulo}{g.nota && <span className="block text-xs font-normal text-teal-500">{g.nota}</span>}</span>
+                    <span className="flex items-center gap-2 tabular-nums text-amber-200">{formatoPrecio(g.total)} <span className="text-teal-500">{abierto === g.clave ? "▴" : "▾"}</span></span>
+                  </button>
+                  {abierto === g.clave && (
+                    <ul className="divide-y divide-teal-900/70 border-t border-teal-900">
+                      {g.filas.map((x, i) => (
+                        <li key={i} className="px-3 py-1.5 flex items-center gap-3">
+                          <span className="w-12 shrink-0 text-xs text-teal-500 tabular-nums">{diaCorto(x.fecha)}</span>
+                          <span className="flex-1 min-w-0"><span className="block truncate text-slate-100">{x.nombre}</span>{x.detalle && <span className="block truncate text-xs text-teal-500">{x.detalle}</span>}</span>
+                          <span className="tabular-nums text-amber-200 shrink-0">{formatoPrecio(x.monto)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 /* ---------- Compras a proveedores (ver 20261026_compras_gastos_fijos.sql): solo el dueño ---------- */
 
 const COMPRA_ERRORES = {
@@ -17533,6 +18183,7 @@ function ComprasPanel({ complejos, venues, accessToken }) {
   const [anulando, setAnulando] = useState(null);
   const [busy, setBusy] = useState(false);
   const [provForm, setProvForm] = useState(null); // { id?, nombre, telefono }
+  const [extractoDe, setExtractoDe] = useState(null); // proveedor con el extracto abierto
   const nombreComplejo = (id) => venues.find((v) => v.id === id)?.name || "Complejo";
   const c = encodeURIComponent(complejoId);
 
@@ -17604,7 +18255,10 @@ function ComprasPanel({ complejos, venues, accessToken }) {
         </select>
       )}
       {error && <p className="text-red-400">{error}</p>}
-      {datos === null ? (!error && <p className="opacity-60">Cargando…</p>) : nueva ? (
+      {datos === null ? (!error && <p className="opacity-60">Cargando…</p>) : extractoDe ? (
+        <ExtractoProveedor proveedor={extractoDe} complejoId={complejoId} complejoNombre={nombreComplejo(complejoId)} accessToken={accessToken}
+          onBack={() => setExtractoDe(null)} onChanged={load} />
+      ) : nueva ? (
         <NuevaCompra complejoId={complejoId} proveedores={datos.proveedores} productos={datos.productos} costos={datos.costos} accessToken={accessToken}
           onCancel={() => setNueva(false)} onDone={() => { setNueva(false); load(); }} onProveedorNuevo={load} />
       ) : (
@@ -17683,7 +18337,7 @@ function ComprasPanel({ complejos, venues, accessToken }) {
                   const debe = deudaDe(pv.id);
                   return (
                     <li key={pv.id} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="flex-1 min-w-[8rem] text-slate-100">{pv.nombre}{pv.telefono && <span className="block text-xs text-teal-500">{formatArPhone(pv.telefono)}</span>}</span>
+                      <button type="button" onClick={() => setExtractoDe(pv)} className="flex-1 min-w-[8rem] text-left text-slate-100 hover:text-lime-400">{pv.nombre} <span className="text-teal-500">›</span>{pv.telefono && <span className="block text-xs text-teal-500">{formatArPhone(pv.telefono)}</span>}</button>
                       {debe > 0 ? <span className="text-xs font-semibold text-amber-300">Le debés {formatoPrecio(debe)}</span> : <span className="text-xs text-teal-500">Al día</span>}
                       {pv.telefono && <a href={waLink(pv.telefono, "")} target="_blank" rel="noreferrer" className="text-xs text-teal-300 underline">WhatsApp</a>}
                       <button type="button" onClick={() => setProvForm({ id: pv.id, nombre: pv.nombre, telefono: pv.telefono ? formatArPhone(pv.telefono) : "" })} className="text-xs text-teal-300 underline">Editar</button>
@@ -17695,6 +18349,145 @@ function ComprasPanel({ complejos, venues, accessToken }) {
           </section>
         </>
       )}
+    </div>
+  );
+}
+
+/* Extracto de un proveedor, igual que el de las cuentas de clientes: Debe (compras), Haber (pagos) y
+   Saldo (lo que se le debe), con filtro de período y saldo anterior. Cada renglón abre el detalle de la
+   compra; desde ahí se paga o se anula. "Pagar todo" marca pagadas todas las que se deben. */
+function ExtractoProveedor({ proveedor: pv, complejoId, complejoNombre, accessToken, onBack, onChanged }) {
+  const [movs, setMovs] = useState(null);
+  const [periodo, setPeriodo] = useState("3meses"); // mes | 3meses | todo
+  const [abierto, setAbierto] = useState(null);
+  const [pagando, setPagando] = useState(null); // { ids, medio }
+  const [anulando, setAnulando] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [aviso, setAviso] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const compras = await supabaseTable(`compras?complejo_id=eq.${encodeURIComponent(complejoId)}&proveedor_id=eq.${pv.id}&order=fecha.asc,created_at.asc&select=*,compra_items(descripcion,cantidad,costo_unitario)`, { accessToken });
+      setMovs(armarExtracto(movimientosProveedor(compras || [])));
+      setError("");
+    } catch { setError("No se pudo cargar el extracto."); }
+  }, [complejoId, pv.id, accessToken]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn, okMsg) => {
+    setBusy(true); setError(""); setAviso("");
+    try { await fn(); await load(); await onChanged(); if (okMsg) setAviso(okMsg); } catch (e) { setError(compraErrorText(e)); }
+    finally { setBusy(false); }
+  };
+  const debidas = (movs || []).filter((m) => m.tipo === "compra" && !m.compra.pagada_at).map((m) => m.compra);
+  const saldo = movs?.length ? movs[movs.length - 1].saldo : 0;
+  const pagar = () => {
+    const { ids, medio } = pagando;
+    const monto = debidas.filter((x) => ids.includes(x.id)).reduce((s, x) => s + Number(x.total), 0);
+    run(async () => {
+      for (const id of ids) await supabaseRpc("pagar_compra", { p_compra: id, p_medio: medio, p_fecha: hoyArgentina() }, accessToken);
+      setPagando(null); setAbierto(null);
+    }, `Pagado: ${formatoPrecio(monto)} (${medioCobroLabel(medio)})`);
+  };
+  const anular = (id) => run(async () => { await supabaseRpc("anular_compra", { p_compra: id }, accessToken); setAnulando(null); setAbierto(null); }, "Compra anulada: volvió el stock.");
+
+  const dia = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+  const plata = (n) => (n ? Math.round(n).toLocaleString("es-AR") : "");
+  const { anterior, filas } = movs ? extractoDesde(movs, desdeFiltro(periodo, hoyArgentina())) : { anterior: 0, filas: [] };
+  const renglones = (c) => (c.compra_items || []).map((i) => `${i.cantidad} ${i.descripcion}`).join(", ");
+  const titulo = (m) => (m.tipo === "pago" ? `Pago · ${medioCobroLabel(m.medio)}` : renglones(m.compra) || "Compra");
+  // WhatsApp con lo que se le debe, compra por compra
+  const mensaje = `Hola ${pv.nombre}, te paso lo que tenemos pendiente en ${complejoNombre}:\n${debidas.map((c) => `${dia(c.fecha)} ${renglones(c) || "Compra"}: ${formatoPrecio(c.total)}`).join("\n")}\nTotal: ${formatoPrecio(saldo)}.`;
+  const linkWa = pv.telefono ? waLink(pv.telefono, mensaje) : `https://wa.me/?text=${encodeURIComponent(mensaje)}`;
+  const elegirMedio = (
+    pagando && (
+      <span className="flex flex-wrap items-center gap-1">
+        {MEDIOS_VENTA.map(([m, l]) => <button key={m} type="button" onClick={() => setPagando({ ...pagando, medio: m })} className={`px-2 py-1 rounded border text-xs ${pagando.medio === m ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>)}
+        <button type="button" disabled={busy} onClick={pagar} className="px-3 py-1 rounded font-semibold text-xs disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Pagar</button>
+        <button type="button" onClick={() => setPagando(null)} className="text-teal-400 text-xs">✕</button>
+      </span>
+    )
+  );
+  const grilla = "grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2";
+
+  return (
+    <div className="space-y-4 text-sm" style={F.body}>
+      <button type="button" onClick={onBack} className="text-teal-400 hover:text-lime-400">← Compras</button>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex-1 min-w-[10rem]">
+          <h2 className="text-xl text-slate-100" style={F.display}>{pv.nombre.toUpperCase()}</h2>
+          {pv.telefono && <p className="text-teal-300">{formatArPhone(pv.telefono)}</p>}
+        </div>
+        <span className="text-lg font-semibold" style={{ color: saldo > 0 ? "#fbbf24" : BRAND.lime }}>{saldo > 0 ? `Le debés ${formatoPrecio(saldo)}` : "Al día"}</span>
+      </div>
+      {error && <p className="text-red-400">{error}</p>}
+      {aviso && <p className="text-lime-400">{aviso}</p>}
+
+      <div className="flex flex-wrap gap-2 items-center">
+        {debidas.length > 0 && (pagando && pagando.ids.length > 1 ? elegirMedio : (
+          <button type="button" onClick={() => setPagando({ ids: debidas.map((c) => c.id), medio: "transferencia" })} className="px-4 py-2 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
+            {debidas.length === 1 ? `Pagar ${formatoPrecio(saldo)}` : `Pagar todo ${formatoPrecio(saldo)}`}
+          </button>
+        ))}
+        {saldo > 0 && <a href={linkWa} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg border border-teal-700 text-teal-200">Mandar el extracto por WhatsApp</a>}
+      </div>
+
+      <div>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <p className="flex-1 text-xs uppercase tracking-wide text-teal-500">Extracto</p>
+          {[["mes", "Este mes"], ["3meses", "3 meses"], ["todo", "Todo"]].map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setPeriodo(k)} className={`px-2.5 py-1 rounded-full border text-xs ${periodo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+          ))}
+        </div>
+        {movs === null ? (!error && <p className="opacity-60">Cargando…</p>) : movs.length === 0 ? <p className="text-teal-400">Todavía no hay compras a este proveedor.</p> : (
+          <div className="rounded-lg border border-teal-900 overflow-hidden">
+            <div className={`${grilla} py-2 text-[11px] uppercase tracking-wide text-teal-400 border-b border-teal-900`}>
+              <span>Fecha</span><span>Movimiento</span><span className="text-right sm:hidden">Importe</span><span className="text-right hidden sm:block">Debe</span><span className="text-right hidden sm:block">Haber</span><span className="text-right">Saldo</span>
+            </div>
+            {periodo !== "todo" && (
+              <div className={`${grilla} py-1.5 text-xs text-teal-500 border-b border-teal-900/60`}>
+                <span /><span>Saldo anterior</span><span /><span className="hidden sm:block" /><span className="text-right tabular-nums">{plata(anterior) || "0"}</span>
+              </div>
+            )}
+            {filas.length === 0 && <p className="px-3 py-2 text-teal-400 text-xs">Sin movimientos en este período.</p>}
+            {filas.map((m) => {
+              const esPago = m.tipo === "pago";
+              const c = m.compra;
+              return (
+                <div key={m.id} className="border-b border-teal-900/60 last:border-b-0" style={esPago ? { backgroundColor: `${BRAND.lime}0d` } : undefined}>
+                  <button type="button" onClick={() => setAbierto(abierto === m.id ? null : m.id)} className={`w-full ${grilla} py-2 text-left items-center hover:bg-white/5`}>
+                    <span className="text-xs text-teal-500">{dia(m.fecha)}</span>
+                    <span className={`min-w-0 break-words leading-snug sm:truncate ${esPago ? "text-lime-400" : "text-slate-100"}`}>{titulo(m)}{!esPago && !c.pagada_at && <span className="text-amber-300 text-xs"> · a pagar</span>}<span className="text-teal-500"> ›</span></span>
+                    <span className="text-right tabular-nums sm:hidden" style={{ color: esPago ? BRAND.lime : "#e2e8f0" }}>{esPago ? `−${plata(m.haber)}` : plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-slate-200 hidden sm:block">{plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-lime-400 hidden sm:block">{plata(m.haber)}</span>
+                    <span className="text-right tabular-nums" style={{ color: m.saldo > 0 ? "#fcd34d" : BRAND.lime }}>{m.saldo < 0 ? `−${plata(-m.saldo)}` : plata(m.saldo) || "0"}</span>
+                  </button>
+                  {abierto === m.id && (
+                    <div className="px-3 pb-3 pt-1 space-y-2 text-xs">
+                      <div className="rounded-lg border border-dashed border-teal-800 p-2.5 space-y-1 max-w-sm">
+                        {(c.compra_items || []).map((it, i) => (
+                          <p key={i} className="flex justify-between gap-2 text-slate-200"><span>{it.cantidad} × {it.descripcion}</span><span className="tabular-nums">{formatoPrecio(it.cantidad * it.costo_unitario)}</span></p>
+                        ))}
+                        <p className="flex justify-between gap-2 text-slate-100 font-semibold border-t border-teal-900 pt-1"><span>Total</span><span className="tabular-nums">{formatoPrecio(c.total)}</span></p>
+                        <p className="text-teal-500">Compra del {dia(c.fecha)}{c.pagada_at ? ` · pagada el ${dia(c.pagada_at)} con ${medioCobroLabel(c.medio)}` : " · a pagar"}{c.cargada_por_email ? ` · cargó ${c.cargada_por_email}` : ""}</p>
+                        {c.nota && <p className="text-teal-400 italic">{c.nota}</p>}
+                      </div>
+                      <div className="flex flex-wrap gap-3 items-center">
+                        {!c.pagada_at && (pagando?.ids.length === 1 && pagando.ids[0] === c.id ? elegirMedio : <button type="button" onClick={() => setPagando({ ids: [c.id], medio: "transferencia" })} className="text-lime-400 font-semibold">Marcar pagada</button>)}
+                        {anulando === c.id ? (
+                          <span className="text-red-300">Se anula la compra entera y vuelve el stock. ¿Anular? <button type="button" disabled={busy} onClick={() => anular(c.id)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
+                        ) : <button type="button" onClick={() => setAnulando(c.id)} className="text-red-400">Anular</button>}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -18397,10 +19190,14 @@ const ERRORES_COBRO_MOSTRADOR = {
   torneo_invalido: "No se encontró el torneo.",
   "42501": "No tenés permiso para cobrar inscripciones: pedile al dueño el permiso de torneos.",
 };
-function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglones, subtotal, items, onClose, onCobrado }) {
+function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglones, subtotal, ajuste = 0, items, onClose, onCobrado, onTicketCargado = () => {}, esDueno = false }) {
   const [tab, setTab] = useState("turno");
+  const [dividir, setDividir] = useState(false); // el turno elegido se cobra por jugador
+  const [versionDiv, setVersionDiv] = useState(0); // para recargar la división después de cargar el ticket
   const [turnos, setTurnos] = useState(null);
   const [turno, setTurno] = useState(null);
+  // Al recargar la lista, el turno elegido toma sus datos nuevos (si se dividió o se deshizo)
+  useEffect(() => { if (turnos) setTurno((t) => (t ? turnos.find((x) => x.id === t.id) || t : t)); }, [turnos]);
   const [buscar, setBuscar] = useState("");
   const [jugador, setJugador] = useState(null); // { t, c, pair, jugador, nombre, precio, pagado, cuenta: { id, saldo } | null }
   const [montoIns, setMontoIns] = useState("");
@@ -18414,10 +19211,14 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
     (async () => {
       try {
         const ts = (await supabaseRpc("turnos_para_cargar", { p_complejo: complejoId }, accessToken)) || [];
-        const precios = ts.length ? await supabaseTable(`reservas?id=in.(${ts.map((t) => t.id).join(",")})&select=id,precio,medio_pago`, { accessToken }) : [];
+        const precios = ts.length ? await supabaseTable(`reservas?id=in.(${ts.map((t) => t.id).join(",")})&select=id,precio,medio_pago,partes`, { accessToken }) : [];
+        // Divididos: lo que ya pagaron de la cancha los jugadores no se debe más
+        const divididos = precios.filter((p) => p.partes).map((p) => p.id);
+        const pagosCancha = divididos.length ? await supabaseTable(`turno_pagos?reserva_id=in.(${divididos.join(",")})&select=reserva_id,monto`, { accessToken }).catch(() => []) : [];
         setTurnos(ts.map((t) => {
           const x = precios.find((p) => p.id === t.id) || {};
-          return { ...t, cancha_monto: !x.medio_pago && Number(x.precio) > 0 ? Number(x.precio) : 0, pendiente: Number(t.pendiente) || 0 };
+          const yaPagado = pagosCancha.filter((p) => p.reserva_id === t.id).reduce((s, p) => s + Number(p.monto), 0);
+          return { ...t, partes: x.partes || null, cancha_monto: !x.medio_pago && Number(x.precio) > 0 ? Math.max(0, Number(x.precio) - yaPagado) : 0, pendiente: Number(t.pendiente) || 0 };
         }));
       } catch { setTurnos([]); setError("No se pudieron cargar los turnos de hoy."); }
     })();
@@ -18462,12 +19263,12 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
     try {
       if (tab === "turno") {
         // Lo del ticket se carga al turno y después se cobra todo junto
-        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: 0, p_cuenta: null, p_reserva: turno.id }, accessToken);
+        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: ajuste, p_cuenta: null, p_reserva: turno.id }, accessToken);
         await supabaseRpc("cobrar_turno_mostrador", { p_reserva: turno.id, p_pagos: pagos }, accessToken);
         onCobrado(`Cobrado el turno de ${turno.nombre} (${turno.cancha} · ${hora(turno.inicio)}): ${formatoPrecio(total)}.`);
       } else {
         const { parte, resto } = separarPagos(pagos, renglones.length ? subtotal : 0);
-        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: parte, p_ajuste: 0, p_cuenta: null }, accessToken);
+        if (renglones.length) await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: parte, p_ajuste: ajuste, p_cuenta: null }, accessToken);
         await supabaseRpc("cobrar_jugador_mostrador", {
           p_torneo: jugador.t.id, p_categoria: jugador.c.id, p_pareja: jugador.pair.id, p_jugador: jugador.jugador,
           p_inscripcion: leerPrecio(montoIns) || 0, p_cuenta: jugador.cuenta && conCuenta ? jugador.cuenta.id : null,
@@ -18496,9 +19297,9 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
                 const nada = t.cancha_monto + t.pendiente === 0;
                 return (
                   <li key={t.id}>
-                    <button type="button" disabled={nada} onClick={() => setTurno(t)} className={`w-full text-left px-3 py-2 flex justify-between gap-2 disabled:opacity-40 ${turno?.id === t.id ? "bg-white/5" : "hover:bg-white/5"}`}>
+                    <button type="button" disabled={nada} onClick={() => { setTurno(t); setDividir(!!t.partes); setError(""); }} className={`w-full text-left px-3 py-2 flex justify-between gap-2 disabled:opacity-40 ${turno?.id === t.id ? "bg-white/5" : "hover:bg-white/5"}`}>
                       <span className="min-w-0"><span className="block truncate text-slate-100">{hora(t.inicio)} · {t.cancha} · {t.nombre}</span>
-                        <span className="block text-xs text-teal-500">{t.cancha_monto > 0 ? `Cancha ${formatoPrecio(t.cancha_monto)}` : "Cancha cobrada"}{t.pendiente > 0 ? ` · consumos ${formatoPrecio(t.pendiente)}` : ""}</span></span>
+                        <span className="block text-xs text-teal-500">{t.partes ? `Dividido entre ${t.partes}` : t.cancha_monto > 0 ? `Cancha ${formatoPrecio(t.cancha_monto)}` : "Cancha cobrada"}{t.pendiente > 0 ? ` · consumos ${formatoPrecio(t.pendiente)}` : ""}</span></span>
                       <span className="tabular-nums shrink-0">{nada ? "Al día" : formatoPrecio(t.cancha_monto + t.pendiente)}</span>
                     </button>
                   </li>
@@ -18540,6 +19341,30 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
           </div>
         )}
 
+        {tab === "turno" && turno && dividir ? (
+          <div className="space-y-3">
+            {renglones.length > 0 && (
+              <div className="rounded-lg border p-3 space-y-2" style={{ borderColor: "#f59e0b66" }}>
+                <p className="text-amber-200">El ticket tiene {formatoPrecio(subtotal)} en productos. Cargalo al turno para repartirlo entre los jugadores.</p>
+                <button type="button" disabled={busy} onClick={async () => {
+                  setBusy(true); setError("");
+                  try {
+                    await supabaseRpc("vender", { p_complejo: complejoId, p_items: items(), p_pagos: [], p_ajuste: ajuste, p_cuenta: null, p_reserva: turno.id }, accessToken);
+                    onTicketCargado(); setVersionDiv((v) => v + 1);
+                  } catch (e) { setError(ventaErrorText(e)); } finally { setBusy(false); }
+                }} className="px-3 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cargar el ticket al turno</button>
+              </div>
+            )}
+            <DividirTurno key={`${turno.id}|${versionDiv}`} reservaId={turno.id} complejoId={complejoId} accessToken={accessToken} esDueno={esDueno} onChanged={() => setTurnos(null)}
+              onDeshecho={() => setDividir(false)} />
+            {!turno.partes && <button type="button" onClick={() => setDividir(false)} className="text-xs text-teal-400 underline">Volver: cobrar todo junto</button>}
+          </div>
+        ) : (<>
+        {tab === "turno" && turno && (
+          <button type="button" onClick={() => setDividir(true)} className="w-full px-3 py-2 rounded-lg border border-teal-700 text-teal-100 hover:border-lime-400">
+            Dividir entre los jugadores <span className="text-xs text-teal-400">· cada uno paga su parte y lo que consumió</span>
+          </button>
+        )}
         {(partes.length > 0 || renglones.length > 0) && (
           <div className="rounded-lg border border-teal-800 p-3 space-y-1">
             {partes.map(([l, m]) => <p key={l} className="flex justify-between"><span className="text-teal-300">{l}</span><span className="tabular-nums">{formatoPrecio(m)}</span></p>)}
@@ -18551,6 +19376,7 @@ function CobrarTurnoInscripcion({ complejoId, accessToken, tournaments, renglone
         {total > 0 && (
           <PagosEditor key={`${tab}|${total}`} total={total} medios={MEDIOS_VENTA} exacto textoGuardar={`Cobrar ${formatoPrecio(total)}`} busy={busy} onGuardar={cobrar} />
         )}
+        </>)}
         {error && <p className="text-red-400">{error}</p>}
       </div>
     </Modal>
@@ -18635,7 +19461,7 @@ function ElegirDestino({ tipo, complejoId, accessToken, destino, onElegir, torne
       <div className="space-y-2">
         <p className="text-slate-200">Ya hay {iguales.length === 1 ? "una cuenta" : `${iguales.length} cuentas`} a nombre de <span className="font-semibold">{o.nombre}</span>. ¿Es la misma persona que juega {o.juega}?</p>
         {iguales.map((c) => (
-          <button key={c.id} type="button" onClick={() => { setMismaPersona(null); onElegir({ ...o, cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0) }); }}
+          <button key={c.id} type="button" onClick={() => { setMismaPersona(null); onElegir({ ...o, cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0), tope: c.tope }); }}
             className="w-full text-left px-3 py-2 rounded-lg border hover:bg-white/5" style={{ borderColor: "#1f3a44" }}>
             <span className="block text-slate-100">Sí, es {c.nombre}</span>
             <span className="block text-xs text-slate-400">{c.telefono ? `WhatsApp …${c.telefono.slice(-4)} · ` : ""}la cuenta queda vinculada a su inscripción</span>
@@ -18659,7 +19485,7 @@ function ElegirDestino({ tipo, complejoId, accessToken, destino, onElegir, torne
   };
   for (const c of cuentas || []) {
     const juega = [...new Set(links.filter((l) => l.cuenta_id === c.id).map((l) => juegaDe(l.torneo_id, l.categoria_id)).filter(Boolean))].join(", ");
-    opciones.push({ cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0), juega: juega || null });
+    opciones.push({ cuentaId: c.id, nombre: c.nombre, telefono: c.telefono, debe: Math.max(0, saldoDe(c)) + Number(c.debe_inscripciones || 0), tope: c.tope, juega: juega || null });
     vistos.add(c.telefono ? `t${c.telefono}` : `n${claveNombre(c.nombre)}`);
     vistos.add(`n${claveNombre(c.nombre)}`);
   }
@@ -18749,6 +19575,28 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const [sinDestino, setSinDestino] = useState(false); // tocó "Cargar a la cuenta" sin elegir
   const [rubrosTabla, setRubrosTabla] = useState([]); // categorías del complejo, con orden e ícono
   const [eligiendoTalle, setEligiendoTalle] = useState(null); // producto con talles que se tocó
+  const [topeGeneral, setTopeGeneral] = useState(null); // tope de fiado del complejo (null = sin tope)
+  // En la PC el ticket entra en lo que queda de pantalla desde donde arranca (al bajar se pega arriba
+  // y tiene más lugar): la lista de productos se desplaza adentro y el total y Cobrar quedan a la vista
+  const [altoTicket, setAltoTicket] = useState(null);
+  const hayProductos = productos !== null; // el ticket aparece cuando terminan de cargar: ahí se mide
+  useEffect(() => {
+    // Una medición liviana por evento; si el alto no cambia, React no vuelve a dibujar
+    const medir = () => {
+      const el = document.getElementById("ticket-mostrador");
+      if (!el || !window.matchMedia("(min-width: 1024px)").matches) { setAltoTicket(null); return; }
+      const arriba = Math.max(16, el.getBoundingClientRect().top);
+      setAltoTicket(Math.max(360, Math.floor(window.innerHeight - arriba - 16)));
+    };
+    medir();
+    window.addEventListener("scroll", medir, { passive: true });
+    window.addEventListener("resize", medir);
+    return () => { window.removeEventListener("scroll", medir); window.removeEventListener("resize", medir); };
+  }, [hayProductos]);
+  useEffect(() => {
+    setTopeGeneral(null);
+    supabaseTable(`complejos?id=eq.${encodeURIComponent(complejoId)}&select=tope_fiado`).then(([c]) => setTopeGeneral(c?.tope_fiado != null ? Number(c.tope_fiado) : null)).catch(() => {});
+  }, [complejoId]);
   const nombreComplejo = (id) => venues.find((v) => v.id === id)?.name || "Complejo";
   // Torneos cuyos jugadores se ofrecen en Cargar a: Cliente: los que no terminaron y son del dueño de
   // este complejo (solo a esos se les puede vincular una cuenta, ver torneo_del_complejo)
@@ -18790,7 +19638,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
   const texto = buscar.trim().toLowerCase();
   // Buscando se busca en todos; si no, la categoría elegida (Más vendidos: todos, los que más salen primero)
   const visibles = !productos ? [] : texto
-    ? productos.filter((p) => p.nombre.toLowerCase().includes(texto))
+    ? productos.filter((p) => esNumeroInterno(p, texto) || p.nombre.toLowerCase().includes(texto))
     : rubro === MAS_VENDIDOS ? masVendidos(productos, vendidos30) : productos.filter((p) => p.rubro === rubro);
   const renglones = [
     ...Object.entries(carrito).filter(([, n]) => n > 0).map(([k, n]) => ({ key: k, ...deClave(k), cantidad: n }))
@@ -18799,10 +19647,16 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     ...sueltos.map((s, i) => ({ key: `s${i}`, suelto: i, descripcion: s.descripcion, precio: Number(s.precio), cantidad: s.cantidad })),
   ];
   const subtotal = subtotalDe(renglones);
+  // Descuento en el ticket (F4): en % o en $; vale para todos los cobros (botón, F10, Cargar a, turno)
+  const [descuentoTicket, setDescuentoTicket] = useState(null); // null | { modo: "%" | "$", valor }
+  const ajusteTicket = descuentoTicket ? ajusteDe(subtotal, { tipo: "descuento", modo: descuentoTicket.modo, valor: descuentoTicket.valor }) : 0;
+  const totalTicket = subtotal + ajusteTicket;
+  // Cargar a: Cliente: cómo queda su cuenta con esta venta (el tope solo avisa, ver 20261056)
+  const chequeoTope = chequearTope({ debe: destino?.tipo === "cliente" ? destino.debe : 0, venta: totalTicket, tope: destino?.tipo === "cliente" ? topeDe(destino.tope, topeGeneral) : null });
   const cantidadTotal = renglones.reduce((s, r) => s + r.cantidad, 0);
   // Vuelto: solo si se paga todo en efectivo (un solo renglón)
   const todoEfectivo = filasPago.length === 1 && filasPago[0].medio === "efectivo";
-  const vuelto = todoEfectivo ? vueltoDe(leerPrecio(pagaCon), subtotal) : null;
+  const vuelto = todoEfectivo ? vueltoDe(leerPrecio(pagaCon), totalTicket) : null;
 
   // Tocar un producto: lo suma al ticket; si tiene talles, primero se elige el talle
   const tocar = (p, talle = null) => {
@@ -18826,6 +19680,134 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     if (hallado) { tocar(hallado.p, hallado.talle); setBuscar(""); return; }
     if (visibles.length === 1) { tocar(visibles[0]); setBuscar(""); }
   };
+  // Ingreso por código: apretar un número en cualquier parte del Mostrador abre un cuadro con ese
+  // número; Enter suma al ticket el producto con ese n.º interno o código de barras. Así también un
+  // lector de códigos funciona sin hacer clic en el buscador.
+  const [codigo, setCodigo] = useState(null); // null = cerrado
+  const [codigoError, setCodigoError] = useState("");
+  const [codigoCant, setCodigoCant] = useState("1"); // cuántas unidades (Tab o * para pasar a la cantidad)
+  const codigoRef = useRef(null);
+  const cantidadRef = useRef(null);
+  const cantidadCodigo = () => Math.min(999, Math.max(1, parseInt(codigoCant, 10) || 1));
+  const cerrarCodigo = () => { setCodigo(null); setCodigoError(""); setCodigoCant("1"); };
+  const halladoCodigo = codigo ? buscarPorCodigo(productos || [], codigo) : null;
+  // Sin stock (contando lo que ya está en el ticket): el aviso va en el mismo cuadro y no se carga.
+  // Con talles y sin talle elegido no se decide acá: se abre la elección de talle.
+  const faltaStock = (h, cant = 1) => {
+    const talles = tallesDe(h.p);
+    const nombre = `${nombreLindo(h.p.nombre)}${h.talle ? ` talle ${h.talle}` : ""}`;
+    let enElTicket;
+    let quedan;
+    if (h.talle) {
+      enElTicket = carrito[claveTicket(h.p.id, h.talle)] || 0;
+      quedan = Number(talles.find((t) => t.talle === h.talle)?.stock ?? 0) - enElTicket;
+    } else {
+      if (talles.length) return null;
+      if (h.p.stock == null) return null; // no controla stock (Cocina)
+      enElTicket = enTicket(h.p);
+      quedan = Number(h.p.stock) - enElTicket;
+    }
+    if (quedan >= cant) return null;
+    if (quedan <= 0) return enElTicket > 0 ? `No hay más stock de ${nombre}: ya están todos en el ticket. No se carga.` : `${nombre} no tiene stock: no se carga.`;
+    return `De ${nombre} ${quedan === 1 ? "queda 1" : `quedan ${quedan}`}${enElTicket > 0 ? " (sin contar lo del ticket)" : ""}: no se pueden cargar ${cant}.`;
+  };
+  const sumarPorCodigo = () => {
+    const c = (codigo || "").trim();
+    if (!c) return;
+    const h = buscarPorCodigo(productos || [], c);
+    if (!h) { setCodigoError(`No hay ningún producto con el código ${c}.`); codigoRef.current?.select(); return; }
+    const cant = cantidadCodigo();
+    const falta = faltaStock(h, cant);
+    if (falta) { setCodigoError(falta); (cant > 1 ? cantidadRef : codigoRef).current?.select(); return; }
+    cerrarCodigo();
+    cargarHallado(h, cant);
+  };
+  // Suma al ticket un producto (y talle) con su cantidad; con talles y sin talle elegido, se elige el talle
+  const cargarHallado = (h, cant) => {
+    if (tallesDe(h.p).length > 0 && !h.talle) { tocar(h.p); return; }
+    const k = claveTicket(h.p.id, h.talle);
+    setCarrito((c) => ({ ...c, [k]: (c[k] || 0) + cant }));
+    setVacio(false);
+  };
+  // F4: descuento en el ticket. Se escribe el número; % o $ cambian el modo (empieza en %); Enter aplica
+  const [descuentoF4, setDescuentoF4] = useState(null); // null | { modo, valor } mientras se edita
+  const previaF4 = descuentoF4 ? ajusteDe(subtotal, { tipo: "descuento", modo: descuentoF4.modo, valor: descuentoF4.modo === "%" ? leerPorcentaje(descuentoF4.valor) : leerPrecio(descuentoF4.valor) || 0 }) : 0;
+  const aplicarF4 = () => {
+    if (!descuentoF4) return;
+    const valor = descuentoF4.modo === "%" ? leerPorcentaje(descuentoF4.valor) : leerPrecio(descuentoF4.valor) || 0;
+    setDescuentoTicket(valor > 0 ? { modo: descuentoF4.modo, valor } : null);
+    setDescuentoF4(null);
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.key !== "F4") return;
+      e.preventDefault();
+      if (descuentoF4 || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || document.querySelector('[role="dialog"]')) return;
+      if (renglones.length === 0) { setVacio(true); return; }
+      setDescuentoF4(descuentoTicket ? { modo: descuentoTicket.modo, valor: String(descuentoTicket.valor) } : { modo: "%", valor: "" });
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
+  // F2: buscar por palabras del nombre ("quilmez" trae las Quilmes; "cerveza", las que empiezan así).
+  // Flechas para elegir, Tab para la cantidad, Enter suma, Esc cierra.
+  const [buscadorF2, setBuscadorF2] = useState(null); // null | { texto, sel, cant, error }
+  const textoF2Ref = useRef(null);
+  const cantF2Ref = useRef(null);
+  const listaF2Ref = useRef(null);
+  const resultadosF2 = buscadorF2 ? buscarPorPalabras(productos || [], buscadorF2.texto) : [];
+  const elegidoF2 = buscadorF2 ? resultadosF2[Math.min(buscadorF2.sel, resultadosF2.length - 1)] : null;
+  const cantF2 = buscadorF2 ? Math.min(999, Math.max(1, parseInt(buscadorF2.cant, 10) || 1)) : 1;
+  useEffect(() => { listaF2Ref.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [buscadorF2?.sel, buscadorF2?.texto]);
+  const sumarF2 = (p = elegidoF2) => {
+    if (!p) return;
+    const falta = faltaStock({ p, talle: null }, cantF2);
+    if (falta) { setBuscadorF2((b) => ({ ...b, error: falta })); return; }
+    setBuscadorF2(null);
+    cargarHallado({ p, talle: null }, cantF2);
+  };
+  const teclaF2 = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setBuscadorF2((b) => ({ ...b, sel: Math.min(b.sel + 1, Math.max(0, resultadosF2.length - 1)), error: "" })); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setBuscadorF2((b) => ({ ...b, sel: Math.max(0, b.sel - 1), error: "" })); }
+    else if (e.key === "Enter") { e.preventDefault(); sumarF2(); }
+    else if (e.key === "Escape") { e.preventDefault(); setBuscadorF2(null); }
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.key !== "F2") return;
+      e.preventDefault();
+      if (buscadorF2) { textoF2Ref.current?.focus(); textoF2Ref.current?.select(); return; }
+      if (cobroRapido || descuentoF4 || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || document.querySelector('[role="dialog"]')) return;
+      setBuscadorF2({ texto: "", sel: 0, cant: "1", error: "" });
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const el = e.target;
+      const escribiendo = el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+      if (codigo === null) {
+        // Solo con el Mostrador a la vista (sin ventanas abiertas) y fuera de un campo
+        if (escribiendo || cobrandoCuenta || dividiendo || eligiendoTalle || document.querySelector('[role="dialog"]')) return;
+        if (/^[0-9]$/.test(e.key)) { e.preventDefault(); setCodigoError(""); setCodigo(e.key); }
+        return;
+      }
+      // Cuadro abierto: lo que llega antes de que el campo tome el foco (un lector escribe rápido) se suma igual
+      if (el === codigoRef.current || el === cantidadRef.current) return;
+      if (e.key === "*") { e.preventDefault(); cantidadRef.current?.focus(); cantidadRef.current?.select(); }
+      else if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); }
+      else if (e.key === "Escape") { cerrarCodigo(); }
+      else if (e.key === "Backspace") { e.preventDefault(); setCodigo((c) => (c || "").slice(0, -1)); }
+      else if (e.key.length === 1) { e.preventDefault(); setCodigo((c) => `${c || ""}${e.key}`.slice(0, 40)); }
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
   const cambiar = (r, d) => {
     if (r.suelto != null) {
       setSueltos((l) => l.map((s, i) => (i === r.suelto ? { ...s, cantidad: Math.max(1, s.cantidad + d) } : s)));
@@ -18835,7 +19817,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     setCarrito((c) => ({ ...c, [r.key]: Math.max(0, (c[r.key] || 0) + d) }));
   };
   const quitar = (r) => (r.suelto != null ? setSueltos((l) => l.filter((_, i) => i !== r.suelto)) : setCarrito((c) => ({ ...c, [r.key]: 0 })));
-  const vaciar = () => { setCarrito({}); setSueltos([]); setPagaCon(""); };
+  const vaciar = () => { setCarrito({}); setSueltos([]); setPagaCon(""); setDescuentoTicket(null); };
   const agregarSuelto = () => {
     const precio = leerPrecio(suelto.precio);
     if (!suelto.descripcion.trim() || precio == null) return;
@@ -18855,7 +19837,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     try {
       const items = itemsParaVender(carrito, sueltos);
       if (destino.tipo === "cancha") {
-        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: 0, p_cuenta: null, p_reserva: destino.turno.id }, accessToken);
+        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: ajusteTicket, p_cuenta: null, p_reserva: destino.turno.id }, accessToken);
         const t = destino.turno;
         vendido(r);
         setAviso({ texto: `Cargado al turno de ${t.nombre} (${t.cancha} · ${hora(t.inicio)}): ${formatoPrecio(r.total) || "$0"}. Se cobra desde la agenda.`, tono: "ok" });
@@ -18888,7 +19870,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
             await supabaseTable("cuenta_jugadores", { method: "POST", body: { torneo_id: j.torneoId, categoria_id: j.categoriaId, pareja_id: j.parejaId, jugador: j.jugador, cuenta_id: cuentaId, complejo_id: complejoId }, accessToken, prefer: "return=minimal" });
           } catch (e) { if (e.pgCode !== "23505") sinVincular = true; }
         }
-        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: 0, p_cuenta: cuentaId }, accessToken);
+        const r = await supabaseRpc("vender", { p_complejo: complejoId, p_items: items, p_pagos: [], p_ajuste: ajusteTicket, p_cuenta: cuentaId }, accessToken);
         const nombre = destino.nombre;
         vendido(r);
         setAviso({
@@ -18907,17 +19889,84 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
     try {
       const r = await supabaseRpc("vender", {
         p_complejo: complejoId, p_items: itemsParaVender(carrito, sueltos),
-        p_pagos: subtotal > 0 ? partes : [], p_ajuste: 0, p_cuenta: null,
+        p_pagos: totalTicket > 0 ? partes : [], p_ajuste: ajusteTicket, p_cuenta: null,
       }, accessToken);
       vendido(r, vuelto);
     } catch (e) { setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
     finally { setBusy(false); }
   };
+  // F10: cobrar rápido. 1) Cómo paga (1 a 4 un medio, 5 = otro: descuento o a cuenta). 2) Cuánto paga
+  // con ese medio (ya viene el total: Enter). Con efectivo, si da más es "paga con" y muestra el vuelto.
+  // 3) Si paga menos, en qué paga el resto. Cargado a Cancha o Cliente, F10 lo carga directo.
+  // cobroRapido: null | { paso: "medio" } | { paso: "monto", medio, texto } | { paso: "resto", medio, monto }
+  const [cobroRapido, setCobroRapido] = useState(null);
+  const nombreMedio = (k) => MEDIOS_MOSTRADOR.find(([x]) => x === k)?.[1] || k;
+  const cuentaRapida = cobroRapido?.paso === "monto" ? calcularCobroRapido(totalTicket, cobroRapido.medio, cobroRapido.texto.trim() ? leerPrecio(cobroRapido.texto) : null) : null;
+  const mediosResto = cobroRapido?.paso === "resto" ? MEDIOS_MOSTRADOR.filter(([k]) => k !== cobroRapido.medio) : [];
+  const cobrarRapido = async (pagos, vueltoRapido = null) => {
+    setBusy(true);
+    try {
+      const r = await supabaseRpc("vender", {
+        p_complejo: complejoId, p_items: itemsParaVender(carrito, sueltos),
+        p_pagos: pagos, p_ajuste: ajusteTicket, p_cuenta: null,
+      }, accessToken);
+      setCobroRapido(null);
+      vendido(r, vueltoRapido);
+    } catch (e) { setCobroRapido(null); setAviso({ texto: ventaErrorText(e), tono: "alerta" }); }
+    finally { setBusy(false); }
+  };
+  const elegirMedioRapido = (medio) => {
+    if (medio === "otro") { setCobroRapido(null); setDividiendo(true); return; }
+    setCobroRapido({ paso: "monto", medio, texto: String(totalTicket) });
+  };
+  // Enter en "cuánto paga": cobra si cubre el total; si falta, pregunta el medio del resto
+  const confirmarMontoRapido = () => {
+    if (!cuentaRapida || busy) return;
+    if (cuentaRapida.estado === "listo") cobrarRapido(cuentaRapida.pagos, cuentaRapida.vuelto);
+    else if (cuentaRapida.estado === "falta") setCobroRapido({ paso: "resto", medio: cobroRapido.medio, monto: cuentaRapida.pagos[0].monto });
+  };
+  const elegirMedioResto = (medio) => {
+    const { medio: primero, monto } = cobroRapido;
+    cobrarRapido([{ medio: primero, monto }, { medio, monto: totalTicket - monto }]);
+  };
+  useEffect(() => {
+    if (!productos) return undefined;
+    const alTeclear = (e) => {
+      if (e.key === "F10") {
+        e.preventDefault();
+        if (cobroRapido || busy || cobrandoCuenta || dividiendo || eligiendoTalle || codigo !== null || buscadorF2 || descuentoF4) return;
+        if (renglones.length === 0) { setVacio(true); return; }
+        if (cargarA !== "mostrador") { cobrar(); return; }
+        if (totalTicket <= 0) { cobrar(); return; }
+        setCobroRapido({ paso: "medio" });
+        return;
+      }
+      if (!cobroRapido || busy) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setCobroRapido(cobroRapido.paso === "resto" ? { paso: "monto", medio: cobroRapido.medio, texto: String(cobroRapido.monto) }
+          : cobroRapido.paso === "monto" ? { paso: "medio" } : null);
+        return;
+      }
+      if (cobroRapido.paso === "medio") {
+        const i = Number(e.key);
+        if (i >= 1 && i <= MEDIOS_MOSTRADOR.length) { e.preventDefault(); elegirMedioRapido(MEDIOS_MOSTRADOR[i - 1][0]); }
+        else if (i === MEDIOS_MOSTRADOR.length + 1) { e.preventDefault(); elegirMedioRapido("otro"); }
+      } else if (cobroRapido.paso === "resto") {
+        const i = Number(e.key);
+        if (i >= 1 && i <= mediosResto.length) { e.preventDefault(); elegirMedioResto(mediosResto[i - 1][0]); }
+      }
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  });
 
+  // En la PC el ticket entra en la pantalla (altoTicket): la lista se desplaza adentro y el total y
+  // Cobrar quedan siempre a la vista. En el celular está la barra de abajo.
   const ticket = (
-    <div className="rounded-xl border border-teal-800 p-4 space-y-3" style={{ backgroundColor: "rgba(8,18,24,0.75)" }}>
+    <div className="rounded-xl border border-teal-800 p-4 space-y-3 lg:flex lg:flex-col lg:overflow-y-auto" style={{ backgroundColor: "rgba(8,18,24,0.75)", maxHeight: altoTicket ? `${altoTicket}px` : undefined }}>
       <button type="button" onClick={() => setCobrandoCuenta(true)} className="w-full py-2 rounded-lg border text-sm font-semibold" style={{ borderColor: `${BRAND.cyan}88`, color: BRAND.cyan }}>
-        Cobrar turno o inscripción{renglones.length ? ` (+ ticket ${formatoPrecio(subtotal)})` : ""}
+        Cobrar turno o inscripción{renglones.length ? ` (+ ticket ${formatoPrecio(totalTicket)})` : ""}
       </button>
       <div className="space-y-2">
         <p className="text-sm text-slate-400">Cargar a</p>
@@ -18928,8 +19977,8 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
           ))}
         </div>
         {cobrandoCuenta && (
-          <CobrarTurnoInscripcion complejoId={complejoId} accessToken={accessToken} tournaments={tournaments} renglones={renglones} subtotal={subtotal}
-            items={() => itemsParaVender(carrito, sueltos)} onClose={() => setCobrandoCuenta(false)}
+          <CobrarTurnoInscripcion complejoId={complejoId} accessToken={accessToken} tournaments={tournaments} renglones={renglones} subtotal={totalTicket} ajuste={ajusteTicket}
+            items={() => itemsParaVender(carrito, sueltos)} onClose={() => setCobrandoCuenta(false)} esDueno={esDueno} onTicketCargado={() => { vaciar(); load(); }}
             onCobrado={(texto) => { setCobrandoCuenta(false); setDividiendo(false); vaciar(); setCargarA("mostrador"); setDestino(null); setAviso({ texto, tono: "ok" }); load(); }} />
         )}
         {cargarA !== "mostrador" && (
@@ -18941,19 +19990,22 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         {renglones.length > 0 && <button type="button" onClick={vaciar} className="text-xs text-slate-400 hover:text-red-300">Vaciar</button>}
       </div>
       {renglones.length === 0 ? <p className="text-slate-400">Tocá los productos para sumarlos.</p> : (
-        <ul className="divide-y divide-teal-900">
+        <ul className="divide-y divide-teal-900 lg:flex-1 lg:min-h-[5.5rem] lg:overflow-y-auto lg:-mr-2 lg:pr-2" aria-label="Productos del ticket">
           {renglones.map((r) => (
-            <li key={r.key} className="py-2">
-              <div className="flex items-start gap-2">
-                <span className="flex-1 min-w-0 text-slate-100 leading-snug break-words">{r.descripcion}</span>
+            <li key={r.key} className="py-2 lg:py-1.5 lg:flex lg:items-center lg:gap-2">
+              {/* En la PC, un renglón por producto: nombre y precio, y al lado − cantidad + y quitar */}
+              <div className="flex items-start gap-2 lg:flex-1 lg:min-w-0 lg:items-center">
+                <span className="flex-1 min-w-0 text-slate-100 leading-snug break-words lg:truncate" title={r.descripcion}>{r.descripcion}</span>
                 <span className="font-semibold tabular-nums shrink-0" style={{ color: BRAND.lime }}>{formatoPrecio(r.precio * r.cantidad) || "$0"}</span>
               </div>
-              <div className="flex items-center gap-1 mt-1">
+              <div className="flex items-center gap-1 mt-1 lg:mt-0 lg:shrink-0">
                 <button type="button" onClick={() => cambiar(r, -1)} disabled={r.cantidad <= 1} className="w-7 h-7 rounded-lg border border-teal-800 text-slate-200 disabled:opacity-30" aria-label={`Uno menos de ${r.descripcion}`}>−</button>
                 <span className="w-7 text-center tabular-nums text-slate-200">{r.cantidad}</span>
                 <button type="button" onClick={() => cambiar(r, 1)} className="w-7 h-7 rounded-lg border border-teal-800 text-slate-200" aria-label={`Uno más de ${r.descripcion}`}>+</button>
-                <span className="flex-1 text-xs text-slate-500 pl-2">{r.cantidad > 1 ? `${formatoPrecio(r.precio)} c/u` : ""}</span>
-                <button type="button" onClick={() => quitar(r)} className="text-xs text-slate-400 hover:text-red-300 px-1">Quitar</button>
+                <span className="flex-1 text-xs text-slate-500 pl-2 lg:hidden">{r.cantidad > 1 ? `${formatoPrecio(r.precio)} c/u` : ""}</span>
+                <button type="button" onClick={() => quitar(r)} className="text-xs text-slate-400 hover:text-red-300 px-1" aria-label={`Quitar ${r.descripcion}`}>
+                  <span className="lg:hidden">Quitar</span><span className="hidden lg:inline text-sm" aria-hidden="true">✕</span>
+                </button>
               </div>
             </li>
           ))}
@@ -18969,13 +20021,40 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       ) : (
         <button type="button" onClick={() => setSuelto({ descripcion: "", precio: "" })} className="text-sm text-cyan-300 hover:text-cyan-200">+ Algo que no está en la lista</button>
       )}
-      <div className="flex items-baseline justify-between border-t border-teal-800 pt-3">
+      {cargarA === "cliente" && destino?.tipo === "cliente" && (
+        <div className="space-y-2">
+          <div className="grid grid-cols-3 gap-2 rounded-xl border border-teal-900 p-3 text-sm">
+            <div><p className="text-xs text-slate-500">Ya debe</p><p className="tabular-nums" style={{ color: destino.debe > 0 ? "#f87171" : "#cbd5e1" }}>{formatoPrecio(destino.debe) || "$0"}</p></div>
+            <div><p className="text-xs text-slate-500">Esta venta</p><p className="tabular-nums text-slate-100">{formatoPrecio(totalTicket) || "$0"}</p></div>
+            <div><p className="text-xs text-slate-500">Quedaría</p><p className="tabular-nums" style={{ color: chequeoTope.pasa > 0 ? "#fbbf24" : "#e2e8f0" }}>{formatoPrecio(chequeoTope.quedaria) || "$0"}</p></div>
+            <p className="col-span-3 text-xs text-slate-500">{chequeoTope.tope == null ? "Sin tope de fiado" : `Tope ${formatoPrecio(chequeoTope.tope) || "$0"}${destino.tope != null ? " (propio)" : ""}`}</p>
+          </div>
+          {chequeoTope.pasa > 0 && renglones.length > 0 && (
+            <p role="alert" className="rounded-xl border px-3 py-2 text-sm text-amber-300" style={{ borderColor: "#fbbf2466", backgroundColor: "#fbbf2414" }}>Con esta venta pasa su tope de {formatoPrecio(chequeoTope.tope) || "$0"} por {formatoPrecio(chequeoTope.pasa)}. Podés cargarla igual.</p>
+          )}
+        </div>
+      )}
+      {ajusteTicket !== 0 && (
+        <div className="space-y-1 border-t border-teal-800 pt-3 text-sm">
+          <div className="flex justify-between text-slate-400"><span>Subtotal</span><span className="tabular-nums">{formatoPrecio(subtotal)}</span></div>
+          <div className="flex items-center justify-between gap-2 text-amber-200">
+            <button type="button" onClick={() => setDescuentoF4({ modo: descuentoTicket.modo, valor: String(descuentoTicket.valor) })} className="underline decoration-dotted" title="Cambiar el descuento (F4)">
+              Descuento{descuentoTicket.modo === "%" ? ` ${descuentoTicket.valor}%` : ""}
+            </button>
+            <span className="flex items-center gap-2">
+              <span className="tabular-nums">−{formatoPrecio(-ajusteTicket)}</span>
+              <button type="button" onClick={() => setDescuentoTicket(null)} className="text-slate-400 hover:text-red-300" aria-label="Quitar el descuento">✕</button>
+            </span>
+          </div>
+        </div>
+      )}
+      <div className={`flex items-baseline justify-between ${ajusteTicket !== 0 ? "" : "border-t border-teal-800 pt-3"}`}>
         <span className="text-slate-300">Total</span>
-        <span className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</span>
+        <span className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(totalTicket) || "$0"}</span>
       </div>
-      {cargarA === "mostrador" && subtotal > 0 ? (
+      {cargarA === "mostrador" && totalTicket > 0 ? (
         <>
-          <PagosEditor key={subtotal} total={subtotal} medios={MEDIOS_MOSTRADOR} exacto textoGuardar={`Cobrar ${formatoPrecio(subtotal)}`} busy={busy} onGuardar={cobrar} alCambiar={setFilasPago} />
+          <PagosEditor key={totalTicket} total={totalTicket} medios={MEDIOS_MOSTRADOR} exacto textoGuardar={`Cobrar ${formatoPrecio(totalTicket)}`} busy={busy} onGuardar={cobrar} alCambiar={setFilasPago} />
           {todoEfectivo && (
             <div className="flex flex-wrap items-center gap-2 text-slate-400">
               <span>Paga con</span>
@@ -18986,7 +20065,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         </>
       ) : (
         <button type="button" disabled={busy} onClick={() => cobrar()} className="w-full py-3.5 rounded-xl font-bold text-lg disabled:opacity-60" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
-          {busy ? "Guardando…" : cargarA !== "mostrador" ? `${cargarA === "cancha" ? "Cargar al turno" : "Cargar a la cuenta"}${renglones.length ? ` ${formatoPrecio(subtotal) || "$0"}` : ""}` : renglones.length === 0 ? "Cobrar" : `Cobrar ${formatoPrecio(subtotal) || "$0"}`}
+          {busy ? "Guardando…" : cargarA !== "mostrador" ? `${cargarA === "cancha" ? "Cargar al turno" : chequeoTope.pasa > 0 && renglones.length ? "Cargar igual" : "Cargar a la cuenta"}${renglones.length ? ` ${formatoPrecio(totalTicket) || "$0"}` : ""}` : renglones.length === 0 ? "Cobrar" : `Cobrar ${formatoPrecio(totalTicket) || "$0"}`}
         </button>
       )}
       {sinDestino && renglones.length > 0 && <p role="alert" className="text-center text-amber-300">{cargarA === "cancha" ? "Elegí a qué turno lo cargás." : "Elegí o escribí el cliente."}</p>}
@@ -18994,6 +20073,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {renglones.length > 0 && cargarA === "mostrador" && (
         <button type="button" onClick={() => setDividiendo(true)} className="block mx-auto text-xs text-slate-400 hover:text-slate-200 underline">Descuento, seña o a cuenta</button>
       )}
+      <p className="hidden lg:block text-center text-xs text-slate-500">Atajos: un número = código del producto · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F2</kbd> = buscar · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F4</kbd> = descuento · <kbd className="px-1 rounded border border-teal-800 text-slate-400">F10</kbd> = cobrar</p>
     </div>
   );
 
@@ -19021,7 +20101,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {productos === null ? (!error && <p className="opacity-60">Cargando…</p>) : (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_23rem] items-start">
           <div className="space-y-3 min-w-0">
-            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); alEnter(); } }} placeholder="Buscar o escanear código" aria-label="Buscar producto o escanear código" className="w-full px-4 py-2.5 rounded-xl border text-base" style={adminInput} />
+            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); alEnter(); } }} placeholder="Buscar, n.º o escanear código" aria-label="Buscar producto, número o escanear código" className="w-full px-4 py-2.5 rounded-xl border text-base" style={adminInput} />
             {!texto && productos.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {[[MAS_VENDIDOS, "Más vendidos"], ...rubros.map((r) => [r, r])].map(([k, l]) => (
@@ -19046,11 +20126,14 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
                       key={p.id}
                       type="button"
                       onClick={() => tocar(p)}
-                      aria-label={`${nombreLindo(p.nombre)}, ${formatoPrecio(p.precio)}, ${textoStock}${n > 0 ? `, ${n} en el ticket` : ""}`}
+                      aria-label={`${p.numero != null ? `Código ${p.numero}, ` : ""}${nombreLindo(p.nombre)}, ${formatoPrecio(p.precio)}, ${textoStock}${n > 0 ? `, ${n} en el ticket` : ""}`}
                       className={`relative text-left rounded-2xl border p-3.5 min-h-[8.5rem] flex flex-col transition ${agotado ? "opacity-50" : "hover:brightness-125"}`}
                       style={{ borderColor: n > 0 ? BRAND.lime : "#1f3a44", backgroundColor: n > 0 ? `${BRAND.lime}0d` : "rgba(15,30,38,0.7)" }}
                     >
-                      <RubroIcono rubro={p.rubro} icono={iconoDe(p.rubro)} />
+                      <span className="flex items-center gap-2">
+                        <RubroIcono rubro={p.rubro} icono={iconoDe(p.rubro)} />
+                        {p.numero != null && <span className="text-xs font-semibold tabular-nums text-slate-400" title="Código del producto: apretá el número y Enter para sumarlo">#{p.numero}</span>}
+                      </span>
                       {n > 0 && <span className="absolute top-3 right-3 min-w-[1.75rem] h-7 px-1.5 rounded-full text-sm font-bold flex items-center justify-center" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{n}</span>}
                       <span className="block mt-2 text-slate-100 font-semibold leading-snug line-clamp-2">{nombreLindo(p.nombre)}</span>
                       <span className="block mt-auto pt-1 text-base font-semibold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(p.precio) || "$0"}</span>
@@ -19075,12 +20158,181 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
         <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 px-4 py-3 border-t border-teal-800 flex items-center gap-3" style={{ backgroundColor: "#071319" }}>
           <span className="flex-1 min-w-0">
             <span className="block text-xs text-slate-400">{cantidadTotal} producto{cantidadTotal === 1 ? "" : "s"}</span>
-            <span className="block text-lg font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal) || "$0"}</span>
+            <span className="block text-lg font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(totalTicket) || "$0"}</span>
           </span>
           <button type="button" onClick={() => document.getElementById("ticket-mostrador")?.scrollIntoView({ behavior: "smooth" })} className="px-6 py-3 rounded-lg font-bold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Ver ticket</button>
         </div>
       )}
 
+      {descuentoF4 && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setDescuentoF4(null); }}>
+          <div role="dialog" aria-modal="true" aria-label="Descuento en el ticket" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <label className="block text-sm text-slate-300" htmlFor="descuento-f4">Descuento en el ticket</label>
+            <div className="flex gap-2">
+              <input id="descuento-f4" autoFocus onFocus={(e) => e.target.select()} inputMode="decimal" autoComplete="off" value={descuentoF4.valor} placeholder="0"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v.includes("%")) setDescuentoF4((d) => ({ ...d, modo: "%", valor: v.replace(/[%$]/g, "") }));
+                  else if (v.includes("$")) setDescuentoF4((d) => ({ ...d, modo: "$", valor: v.replace(/[%$]/g, "") }));
+                  else setDescuentoF4((d) => ({ ...d, valor: v }));
+                }}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); aplicarF4(); } if (e.key === "Escape") { e.preventDefault(); setDescuentoF4(null); } }}
+                className="flex-1 min-w-0 px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums" style={adminInput} />
+              {["%", "$"].map((x) => (
+                <button key={x} type="button" onClick={() => setDescuentoF4((d) => ({ ...d, modo: x }))} aria-pressed={descuentoF4.modo === x}
+                  className="w-14 rounded-xl border text-xl font-bold" style={descuentoF4.modo === x ? { borderColor: BRAND.lime, color: BRAND.lime, backgroundColor: `${BRAND.lime}14` } : { borderColor: "#1f3a44", color: "#94a3b8" }}>{x}</button>
+              ))}
+            </div>
+            <div className="space-y-1 text-sm">
+              <div className="flex justify-between text-slate-400"><span>Subtotal</span><span className="tabular-nums">{formatoPrecio(subtotal)}</span></div>
+              <div className="flex justify-between text-amber-200"><span>Descuento</span><span className="tabular-nums">{previaF4 ? `−${formatoPrecio(-previaF4)}` : "$0"}</span></div>
+              <div className="flex justify-between items-baseline border-t border-teal-800 pt-1"><span className="text-slate-200">Total</span><span className="text-2xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(subtotal + previaF4) || "$0"}</span></div>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" onClick={aplicarF4} className="flex-1 py-2.5 rounded-xl font-bold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{previaF4 ? "Aplicar descuento" : descuentoTicket ? "Quitar descuento" : "Sin descuento"}</button>
+            </div>
+            <p className="text-xs text-slate-500">Escribí el número · % o $ cambian el tipo · Enter aplica · Esc cierra</p>
+          </div>
+        </div>
+      )}
+      {buscadorF2 && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setBuscadorF2(null); }}>
+          <div role="dialog" aria-modal="true" aria-label="Buscar artículo" className="w-full max-w-lg rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <div className="flex gap-2 items-end">
+              <div className="flex-1 min-w-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="buscar-f2">Buscar artículo</label>
+                <input id="buscar-f2" ref={textoF2Ref} value={buscadorF2.texto} autoFocus autoComplete="off" placeholder="Ej: quilmes, cerveza lata…"
+                  role="combobox" aria-expanded={resultadosF2.length > 0} aria-controls="resultados-f2" aria-activedescendant={elegidoF2 ? `f2-${elegidoF2.id}` : undefined}
+                  onChange={(e) => setBuscadorF2((b) => ({ ...b, texto: e.target.value, sel: 0, error: "" }))}
+                  onKeyDown={teclaF2}
+                  className="w-full px-4 py-3 rounded-xl border text-xl" style={adminInput} />
+              </div>
+              <div className="w-24 shrink-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="cantidad-f2">Cantidad</label>
+                <input id="cantidad-f2" ref={cantF2Ref} value={buscadorF2.cant} inputMode="numeric" autoComplete="off" onFocus={(e) => e.target.select()}
+                  onChange={(e) => setBuscadorF2((b) => ({ ...b, cant: e.target.value.replace(/\D/g, "").slice(0, 3), error: "" }))}
+                  onKeyDown={teclaF2}
+                  className="w-full px-3 py-3 rounded-xl border text-xl font-bold tabular-nums text-center" style={adminInput} />
+              </div>
+            </div>
+            {buscadorF2.texto.trim() === "" ? <p className="text-sm text-slate-500">Escribí una o más palabras del nombre.</p>
+              : resultadosF2.length === 0 ? <p className="text-sm text-amber-300">No hay artículos con «{buscadorF2.texto.trim()}».</p> : (
+              <ul id="resultados-f2" ref={listaF2Ref} role="listbox" aria-label="Resultados" className="max-h-[45vh] overflow-y-auto rounded-xl border border-teal-900 divide-y divide-teal-900/70">
+                {resultadosF2.map((p) => {
+                  const sel = p === elegidoF2;
+                  const st = estadoStock(p, enTicket(p));
+                  return (
+                    <li key={p.id} id={`f2-${p.id}`} role="option" aria-selected={sel}
+                      onMouseDown={(e) => e.preventDefault()} onClick={() => sumarF2(p)}
+                      className="flex items-center gap-3 px-3 py-2 cursor-pointer" style={sel ? { backgroundColor: `${BRAND.lime}1f` } : undefined}>
+                      <span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{p.numero != null ? `#${p.numero}` : ""}</span>
+                      <span className={`flex-1 min-w-0 truncate ${sel ? "text-slate-50 font-semibold" : "text-slate-200"}`}>{nombreLindo(p.nombre)}</span>
+                      <span className="text-xs shrink-0" style={{ color: st.estado === "sin" ? "#f87171" : st.estado === "poco" ? "#fbbf24" : "#64748b" }}>
+                        {st.estado === "cocina" ? "" : st.estado === "sin" ? "Sin stock" : `Stock ${st.quedan}`}
+                      </span>
+                      <span className="w-20 text-right shrink-0 font-semibold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(p.precio) || "$0"}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {buscadorF2.error && <p role="alert" className="text-sm text-amber-300">{buscadorF2.error}</p>}
+            {elegidoF2 && !buscadorF2.error && cantF2 > 1 && <p className="text-sm text-slate-300">{cantF2} × {nombreLindo(elegidoF2.nombre)} · <span style={{ color: BRAND.lime }}>{formatoPrecio(elegidoF2.precio * cantF2)}</span></p>}
+            <p className="text-xs text-slate-500">↑ ↓ elegir · Tab cantidad · Enter suma al ticket · Esc cierra</p>
+          </div>
+        </div>
+      )}
+      {cobroRapido && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.6)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) setCobroRapido(null); }}>
+          <div role="dialog" aria-modal="true" aria-label="Cobrar: cómo paga" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-slate-300">{cobroRapido.paso === "medio" ? "¿Cómo paga?" : cobroRapido.paso === "monto" ? nombreMedio(cobroRapido.medio) : `Faltan ${formatoPrecio(totalTicket - cobroRapido.monto)}`}</p>
+              <p className="text-3xl font-bold tabular-nums" style={{ color: BRAND.lime }}>{formatoPrecio(totalTicket) || "$0"}</p>
+            </div>
+            {cobroRapido.paso === "medio" ? (
+              <div className="grid gap-2">
+                {[...MEDIOS_MOSTRADOR, ["otro", "Otro: descuento, dos medios o a cuenta"]].map(([k, l], i) => (
+                  <button key={k} type="button" disabled={busy} onClick={() => elegirMedioRapido(k)} autoFocus={i === 0}
+                    className="flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-xl border border-teal-800 text-slate-100 hover:border-lime-400 focus:border-lime-400 outline-none disabled:opacity-50">
+                    <kbd className="w-7 h-7 shrink-0 rounded-lg border border-teal-700 text-sm font-bold flex items-center justify-center text-slate-300">{i + 1}</kbd>
+                    <span className={k === "otro" ? "text-sm text-slate-300" : ""}>{l}</span>
+                  </button>
+                ))}
+              </div>
+            ) : cobroRapido.paso === "monto" ? (
+              <div className="space-y-2">
+                <label className="block text-sm text-slate-400" htmlFor="monto-rapido">
+                  ¿Cuánto paga con {nombreMedio(cobroRapido.medio)}?{cobroRapido.medio === "efectivo" ? " (si da más, sale el vuelto)" : ""}
+                </label>
+                <input id="monto-rapido" autoFocus onFocus={(e) => e.target.select()} inputMode="numeric" autoComplete="off" value={cobroRapido.texto}
+                  onChange={(e) => setCobroRapido({ ...cobroRapido, texto: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); confirmarMontoRapido(); } }}
+                  className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums" style={adminInput} />
+                {cuentaRapida?.estado === "listo" && (cuentaRapida.vuelto
+                  ? <p className="text-lg font-semibold text-slate-100">Vuelto {formatoPrecio(cuentaRapida.vuelto)}</p>
+                  : <p className="text-sm text-slate-400">Paga todo con {nombreMedio(cobroRapido.medio)}</p>)}
+                {cuentaRapida?.estado === "falta" && <p className="text-sm text-amber-300">Faltan {formatoPrecio(cuentaRapida.falta)}: Enter para elegir cómo paga el resto</p>}
+                {cuentaRapida?.estado === "sobra" && <p role="alert" className="text-sm text-red-300">Con {nombreMedio(cobroRapido.medio)} no puede pagar más que el total.</p>}
+                {cuentaRapida?.estado === "invalido" && <p role="alert" className="text-sm text-red-300">Escribí cuánto paga.</p>}
+                <button type="button" disabled={busy || !cuentaRapida || cuentaRapida.estado === "sobra" || cuentaRapida.estado === "invalido"} onClick={confirmarMontoRapido}
+                  className="w-full py-3 rounded-xl font-bold text-lg disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
+                  {busy ? "Guardando…" : cuentaRapida?.estado === "falta" ? `Elegir medio para los ${formatoPrecio(cuentaRapida.falta)}` : `Cobrar ${formatoPrecio(totalTicket) || "$0"}`}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-sm text-slate-400">Pagó {formatoPrecio(cobroRapido.monto)} con {nombreMedio(cobroRapido.medio)}. ¿Cómo paga el resto?</p>
+                <div className="grid gap-2">
+                  {mediosResto.map(([k, l], i) => (
+                    <button key={k} type="button" disabled={busy} onClick={() => elegirMedioResto(k)} autoFocus={i === 0}
+                      className="flex items-center gap-3 w-full text-left px-3 py-2.5 rounded-xl border border-teal-800 text-slate-100 hover:border-lime-400 focus:border-lime-400 outline-none disabled:opacity-50">
+                      <kbd className="w-7 h-7 shrink-0 rounded-lg border border-teal-700 text-sm font-bold flex items-center justify-center text-slate-300">{i + 1}</kbd>
+                      <span>{l}</span><span className="ml-auto tabular-nums text-slate-300">{formatoPrecio(totalTicket - cobroRapido.monto)}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <p className="text-xs text-slate-500">{cobroRapido.paso === "medio" ? "Apretá el número del medio · Esc cierra" : cobroRapido.paso === "monto" ? "Enter sigue · Esc vuelve a los medios" : "Apretá el número del medio · Esc vuelve al monto"}</p>
+          </div>
+        </div>
+      )}
+      {codigo !== null && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center pt-[18vh] px-4" style={{ backgroundColor: "rgba(2,8,12,0.55)" }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) cerrarCodigo(); }}>
+          <div role="dialog" aria-modal="true" aria-label="Sumar por código" className="w-full max-w-sm rounded-2xl border p-4 space-y-3 shadow-2xl" style={{ ...F.body, borderColor: BRAND.lime, backgroundColor: "#0b1a21" }}>
+            <div className="flex gap-2 items-end">
+              <div className="flex-1 min-w-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="codigo-mostrador">Código del producto</label>
+                <input id="codigo-mostrador" ref={codigoRef} value={codigo} autoFocus inputMode="numeric" autoComplete="off"
+                  onChange={(e) => { setCodigo(e.target.value.replace("*", "").slice(0, 40)); setCodigoError(""); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); }
+                    if (e.key === "Escape") cerrarCodigo();
+                    if (e.key === "*") { e.preventDefault(); cantidadRef.current?.focus(); cantidadRef.current?.select(); }
+                  }}
+                  className="w-full px-4 py-3 rounded-xl border text-2xl font-bold tabular-nums tracking-wider" style={adminInput} />
+              </div>
+              <div className="w-24 shrink-0">
+                <label className="block text-sm text-slate-300 mb-1" htmlFor="cantidad-mostrador">Cantidad</label>
+                <input id="cantidad-mostrador" ref={cantidadRef} value={codigoCant} inputMode="numeric" autoComplete="off"
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => { setCodigoCant(e.target.value.replace(/\D/g, "").slice(0, 3)); setCodigoError(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); sumarPorCodigo(); } if (e.key === "Escape") cerrarCodigo(); }}
+                  className="w-full px-3 py-3 rounded-xl border text-2xl font-bold tabular-nums text-center" style={adminInput} />
+              </div>
+            </div>
+            {codigoError ? <p role="alert" className="text-amber-300 text-sm">{codigoError}</p>
+              : halladoCodigo ? <p className="text-sm text-slate-200">{cantidadCodigo() > 1 ? `${cantidadCodigo()} × ` : ""}{nombreLindo(halladoCodigo.p.nombre)}{halladoCodigo.talle ? ` talle ${halladoCodigo.talle}` : ""} · <span style={{ color: BRAND.lime }}>{formatoPrecio(halladoCodigo.p.precio * cantidadCodigo()) || "$0"}</span>
+                  {faltaStock(halladoCodigo) ? <span className="text-red-400 font-semibold"> · Sin stock</span> : faltaStock(halladoCodigo, cantidadCodigo()) ? <span className="text-amber-300 font-semibold"> · No alcanza el stock</span> : null}</p>
+              : <p className="text-sm text-slate-500">Sin coincidencia todavía</p>}
+            <p className="text-xs text-slate-500">Enter suma al ticket · Tab o * para la cantidad · Esc cierra</p>
+          </div>
+        </div>
+      )}
       {eligiendoTalle && (
         <Modal title={`Talle · ${nombreLindo(eligiendoTalle.nombre)}`} onClose={() => setEligiendoTalle(null)}>
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 text-sm" style={F.body}>
@@ -19101,6 +20353,7 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
       {dividiendo && (
         <CobrarVenta
           complejoId={complejoId} accessToken={accessToken} subtotal={subtotal}
+          ajusteInicial={descuentoTicket ? { tipo: "descuento", modo: descuentoTicket.modo, valor: String(descuentoTicket.valor) } : null}
           items={itemsParaVender(carrito, sueltos)}
           onClose={() => setDividiendo(false)} onVendido={(r) => vendido(r)}
         />
@@ -19111,8 +20364,8 @@ function MostradorPanel({ complejos, venues, accessToken, esDueno, onVerCaja, to
 
 /* Cobrar el ticket: descuento o recargo, uno o varios medios de pago, vuelto, y lo que falte a
    cuenta de alguien (seña, cuotas) */
-function CobrarVenta({ complejoId, accessToken, subtotal, items, onClose, onVendido }) {
-  const [ajusteForm, setAjusteForm] = useState({ tipo: "descuento", modo: "%", valor: "" });
+function CobrarVenta({ complejoId, accessToken, subtotal, items, onClose, onVendido, ajusteInicial = null }) {
+  const [ajusteForm, setAjusteForm] = useState(ajusteInicial || { tipo: "descuento", modo: "%", valor: "" });
   const ajuste = ajusteDe(subtotal, { ...ajusteForm, valor: ajusteForm.modo === "%" ? leerPorcentaje(ajusteForm.valor) : leerPrecio(ajusteForm.valor) || 0 });
   const total = subtotal + ajuste;
   const [pagos, setPagos] = useState([{ medio: "efectivo", monto: String(subtotal) }]);
@@ -19476,8 +20729,8 @@ async function guardarConsumos(accessToken, cuenta, items, otro) {
 /* Una cuenta: cobrar y ver todo lo anotado y pagado. Va dentro de la ficha del cliente (Clientes),
    que ya muestra el nombre y la vuelta a la lista. Los consumos se anotan desde el Mostrador
    (Cargar a: Cliente) o desde Cobros del torneo (+ Consumo). */
-function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDueno, onChanged }) {
-  const [movs, setMovs] = useState(null);
+function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDueno, onChanged, topeGeneral = null }) {
+  const [movs, setMovs] = useState(null); // filas del extracto con su saldo, del más viejo al más nuevo
   const [cobrando, setCobrando] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -19485,18 +20738,24 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
   const [anulando, setAnulando] = useState(null);
   const [inscripciones, setInscripciones] = useState([]); // jugadores de torneos vinculados a la cuenta
   const [cobrandoTodo, setCobrandoTodo] = useState(false);
+  const [periodo, setPeriodo] = useState("3meses"); // mes | 3meses | todo
+  const [abierto, setAbierto] = useState(null); // id del renglón con el detalle abierto
+  const [ventas, setVentas] = useState({}); // ventaId -> { items, venta } | "error"
+  const [editTope, setEditTope] = useState(null); // texto del tope propio que se está escribiendo
   const saldo = saldoDe(cuenta);
   const debeInscripciones = inscripciones.reduce((s, i) => s + Number(i.debe), 0);
   const total = Math.max(0, saldo) + debeInscripciones;
+  const tope = topeDe(cuenta.tope, topeGeneral);
+  const libre = tope == null ? null : Math.max(0, tope - total);
 
   const load = useCallback(async () => {
     try {
-      const [cs, ps] = await Promise.all([
-        supabaseTable(`cuenta_consumos?cuenta_id=eq.${cuenta.id}&order=created_at.desc`, { accessToken }),
-        supabaseTable(`cuenta_pagos?cuenta_id=eq.${cuenta.id}&order=created_at.desc`, { accessToken }),
+      const [ext, ins] = await Promise.all([
+        supabaseRpc("extracto_cuenta", { p_cuenta: cuenta.id }, accessToken),
+        supabaseRpc("inscripciones_de_cuenta", { p_cuenta: cuenta.id }, accessToken).catch(() => []),
       ]);
-      setMovs([...cs.map((c) => ({ ...c, tipo: "consumo" })), ...ps.map((p) => ({ ...p, tipo: "pago" }))].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)));
-      setInscripciones((await supabaseRpc("inscripciones_de_cuenta", { p_cuenta: cuenta.id }, accessToken).catch(() => [])) || []);
+      setMovs(armarExtracto(ext || []));
+      setInscripciones(ins || []);
       setError("");
     } catch { setError("No se pudo cargar la cuenta."); }
   }, [cuenta.id, accessToken]);
@@ -19505,7 +20764,7 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
   // Devuelve true si salió bien
   const run = async (fn, okMsg) => {
     setBusy(true); setError(""); setAviso("");
-    try { await fn(); await onChanged(); await load(); if (okMsg) setAviso(okMsg); return true; } catch (e) { setError(pedidoErrorText(e) !== PEDIDO_ERRORES_GENERICO ? pedidoErrorText(e) : reservaErrorText(e)); return false; }
+    try { await fn(); await onChanged(); await load(); if (okMsg) setAviso(okMsg); return true; } catch (e) { setError(e.message === "solo_dueno" || /solo_dueno/.test(e.message || "") ? "El tope lo cambia solo el dueño." : pedidoErrorText(e) !== PEDIDO_ERRORES_GENERICO ? pedidoErrorText(e) : reservaErrorText(e)); return false; }
     finally { setBusy(false); }
   };
   // partes: [{ medio, monto }] (uno o dos medios): un pago por cada una
@@ -19533,37 +20792,88 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
   };
   const anular = (m) => run(async () => {
     // Un renglón "Venta #N" del mostrador se anula con la venta entera (vuelve el stock y la venta queda anulada)
-    const venta = m.tipo === "consumo" ? (await supabaseTable(`ventas?consumo_id=eq.${m.id}&anulada=is.false&select=id`, { accessToken }))[0] : null;
-    if (venta) await supabaseRpc("anular_venta", { p_venta: venta.id }, accessToken);
+    if (m.venta_id) await supabaseRpc("anular_venta", { p_venta: m.venta_id }, accessToken);
     else await supabaseTable(`${m.tipo === "pago" ? "cuenta_pagos" : "cuenta_consumos"}?id=eq.${m.id}`, { method: "DELETE", accessToken, prefer: "return=minimal" });
-    setAnulando(null);
+    setAnulando(null); setAbierto(null);
   });
+  const guardarTope = () => {
+    const texto = (editTope || "").trim();
+    const valor = texto === "" ? null : leerPrecio(texto);
+    if (texto !== "" && valor == null) { setError("Escribí el tope en pesos, o dejalo vacío para usar el general."); return; }
+    run(async () => {
+      await supabaseTable(`cuentas?id=eq.${cuenta.id}`, { method: "PATCH", body: { tope: valor }, accessToken, prefer: "return=minimal" });
+      setEditTope(null);
+    }, valor == null ? "Usa el tope general." : `Tope de ${formatoPrecio(valor) || "$0"} para esta cuenta.`);
+  };
+  // Detalle de una venta del Mostrador (se trae al abrirla)
+  const abrir = async (m) => {
+    const id = m.id || `${m.tipo}|${m.fecha}|${m.descripcion}`;
+    if (abierto === id) { setAbierto(null); return; }
+    setAbierto(id);
+    if (m.venta_id && !ventas[m.venta_id]) {
+      try {
+        const [items, [venta]] = await Promise.all([
+          supabaseTable(`venta_items?venta_id=eq.${m.venta_id}&select=descripcion,cantidad,precio_unitario`, { accessToken }),
+          supabaseTable(`ventas?id=eq.${m.venta_id}&select=numero,subtotal,ajuste,total,vendido_por_email,created_at`, { accessToken }),
+        ]);
+        setVentas((v) => ({ ...v, [m.venta_id]: { items: items || [], venta } }));
+      } catch { setVentas((v) => ({ ...v, [m.venta_id]: "error" })); }
+    }
+  };
   const cuando = (iso) => new Date(iso).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" });
-  // Detalle para el WhatsApp: lo consumido desde el último pago
-  const ultimoPago = (movs || []).find((m) => m.tipo === "pago");
-  const pendientes = (movs || []).filter((m) => m.tipo === "consumo" && (!ultimoPago || m.created_at > ultimoPago.created_at)).reverse();
-  const lineasInscripcion = inscripciones.filter((i) => Number(i.debe) > 0).map((i) => `inscripción ${i.torneo} (${i.categoria}) ${formatoPrecio(i.debe)}`);
-  const detalleWa = [...(saldo > 0 ? pendientes.map((m) => `${m.cantidad} ${m.descripcion}`) : []), ...lineasInscripcion];
-  const mensaje = `Hola ${cuenta.nombre}, te paso tu cuenta en ${complejoNombre}: ${detalleWa.join(", ")}${detalleWa.length ? ". " : ""}Total a pagar: ${formatoPrecio(total)}. ¡Gracias!`;
+  const dia = (iso) => new Date(iso).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
+  const fechaAr = (iso) => fechaArgentina(iso);
+  const { anterior, filas } = movs ? extractoDesde(movs, desdeFiltro(periodo, hoyArgentina()), (f) => fechaAr(f.fecha)) : { anterior: 0, filas: [] };
+  const titulo = (m) => {
+    if (m.tipo === "pago") return `Pago · ${medioCobroLabel(m.medio)}`;
+    if (m.tipo === "pago_inscripcion") return `${m.descripcion} · ${medioCobroLabel(m.medio)}`;
+    if (m.tipo === "inscripcion") return m.descripcion;
+    return m.venta_numero ? `Venta #${m.venta_numero}` : `${m.cantidad} × ${m.descripcion}`;
+  };
+  const esPago = (m) => m.tipo === "pago" || m.tipo === "pago_inscripcion";
+  const anulable = (m) => esDueno && (m.tipo === "pago" || m.tipo === "consumo");
+  const plata = (n) => (n ? Math.round(n).toLocaleString("es-AR") : "");
+
+  // WhatsApp con el extracto: los movimientos desde la última vez que la cuenta quedó en cero
+  const desdeCero = (() => {
+    if (!movs) return [];
+    let i = movs.length - 1;
+    while (i >= 0 && movs[i].saldo > 0) i -= 1;
+    return movs.slice(i + 1);
+  })();
+  const lineasWa = desdeCero.map((m) => `${dia(m.fecha)} ${titulo(m)}${m.tipo === "consumo" && m.venta_numero ? ` (${m.descripcion})` : ""}: ${esPago(m) ? "−" : ""}${formatoPrecio(esPago(m) ? m.haber : m.debe)}`);
+  const mensaje = `Hola ${cuenta.nombre}, te paso tu cuenta en ${complejoNombre}:\n${lineasWa.join("\n")}${lineasWa.length ? "\n" : ""}Total a pagar: ${formatoPrecio(total)}. ¡Gracias!`;
+  const mensajeVenta = (d) => `Hola ${cuenta.nombre}, te paso el detalle de la venta #${d.venta.numero} en ${complejoNombre} (${cuando(d.venta.created_at)}):\n${d.items.map((it) => `${it.cantidad} × ${it.descripcion}: ${formatoPrecio(it.cantidad * it.precio_unitario)}`).join("\n")}\nTotal: ${formatoPrecio(d.venta.total)}. Quedó a tu cuenta.`;
+  const linkWa = (texto) => (cuenta.telefono ? waLink(cuenta.telefono, texto) : `https://wa.me/?text=${encodeURIComponent(texto)}`);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <div className="flex-1 min-w-[10rem]">
           <h3 className="text-sm uppercase tracking-wide text-teal-400">Cuenta de la cantina</h3>
+          <p className="text-xs text-teal-500 mt-0.5">
+            {tope == null ? "Sin tope de fiado" : `Tope ${formatoPrecio(tope) || "$0"}${cuenta.tope != null ? " (propio)" : " (general)"}`}
+            {esDueno && editTope === null && <button type="button" onClick={() => setEditTope(cuenta.tope != null ? String(Math.round(cuenta.tope)) : "")} className="ml-2 text-lime-400 underline">Cambiar</button>}
+          </p>
         </div>
-        <span className="text-lg font-semibold" style={{ color: total > 0 ? "#f87171" : BRAND.lime }}>{total > 0 ? `Debe ${formatoPrecio(total)}` : saldo < 0 ? `A favor ${formatoPrecio(-saldo)}` : "Al día"}</span>
+        <div className="text-right">
+          <span className="text-lg font-semibold" style={{ color: total > 0 ? "#f87171" : BRAND.lime }}>{total > 0 ? `Debe ${formatoPrecio(total)}` : saldo < 0 ? `A favor ${formatoPrecio(-saldo)}` : "Al día"}</span>
+          {tope != null && total > 0 && <p className={`text-xs ${total > tope ? "text-amber-300" : "text-teal-400"}`}>{total > tope ? `Pasó el tope por ${formatoPrecio(total - tope)}` : `Le quedan ${formatoPrecio(libre) || "$0"} de tope`}</p>}
+        </div>
       </div>
-      {debeInscripciones > 0 && (
-        <div className="rounded-lg border border-amber-400/40 p-3 space-y-1">
-          <p className="text-xs uppercase tracking-wide text-amber-300">También debe</p>
-          {inscripciones.filter((i) => Number(i.debe) > 0).map((i) => (
-            <p key={`${i.torneo_id}|${i.categoria_id}|${i.pareja_id}|${i.jugador}`} className="flex justify-between gap-2 text-teal-200">
-              <span>Inscripción {i.torneo} · {i.categoria} · {i.nombre}</span>
-              <span className="text-amber-300 shrink-0">{formatoPrecio(i.debe)}</span>
-            </p>
-          ))}
-          {saldo > 0 && <p className="flex justify-between gap-2 text-teal-200"><span>Consumos</span><span className="text-amber-300">{formatoPrecio(saldo)}</span></p>}
+      {tope != null && tope > 0 && total > 0 && (
+        <div className="h-1.5 rounded-full bg-teal-950 overflow-hidden" aria-hidden="true">
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.round((total / tope) * 100))}%`, backgroundColor: total > tope ? "#f87171" : total / tope >= 0.8 ? "#fbbf24" : BRAND.lime }} />
+        </div>
+      )}
+      {editTope !== null && (
+        <div className="rounded-lg border border-teal-700 p-3 space-y-2">
+          <p className="text-xs text-teal-400">Tope de fiado de esta cuenta. Vacío = usa el general{topeGeneral != null ? ` (${formatoPrecio(topeGeneral)})` : " (no hay)"}. Cuando una venta lo pasa, el Mostrador avisa pero deja cargarla.</p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input value={editTope} onChange={(e) => setEditTope(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardarTope(); }} inputMode="numeric" placeholder="Ej: 30000" aria-label="Tope de la cuenta" className="w-40 px-3 py-2 rounded-lg border text-base" style={adminInput} autoFocus />
+            <button type="button" disabled={busy} onClick={guardarTope} className="px-4 py-2 rounded-lg font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Guardar</button>
+            <button type="button" onClick={() => setEditTope(null)} className="text-teal-400">Cancelar</button>
+          </div>
         </div>
       )}
       {error && <p className="text-red-400">{error}</p>}
@@ -19571,8 +20881,8 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
 
       <div className="flex flex-wrap gap-2 items-center">
         {!cobrando && !cobrandoTodo && debeInscripciones > 0 && <button type="button" onClick={() => { setCobrandoTodo(true); }} className="px-4 py-2 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Cobrar todo {formatoPrecio(total)}</button>}
-        {!cobrando && !cobrandoTodo && saldo > 0 && <button type="button" onClick={() => { setCobrando(true); }} className="px-4 py-2 rounded-lg border border-lime-400 text-lime-400 font-semibold">{debeInscripciones > 0 ? "Solo consumos" : "Cobrar"}</button>}
-        {total > 0 && cuenta.telefono && <a href={waLink(cuenta.telefono, mensaje)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-lime-400 underline">Mandarle la cuenta por WhatsApp</a>}
+        {!cobrando && !cobrandoTodo && saldo > 0 && <button type="button" onClick={() => { setCobrando(true); }} className={debeInscripciones > 0 ? "px-4 py-2 rounded-lg border border-lime-400 text-lime-400 font-semibold" : "px-4 py-2 rounded-lg font-semibold"} style={debeInscripciones > 0 ? undefined : { backgroundColor: BRAND.lime, color: "#14181f" }}>{debeInscripciones > 0 ? "Solo consumos" : "Cobrar"}</button>}
+        {total > 0 && <a href={linkWa(mensaje)} target="_blank" rel="noopener noreferrer" className="px-3 py-2 rounded-lg border border-teal-700 text-teal-200">Mandar el extracto por WhatsApp</a>}
       </div>
       {(cobrando || cobrandoTodo) && (
         <div className="rounded-lg border border-teal-700 p-3">
@@ -19583,25 +20893,66 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
       )}
 
       <div>
-        <p className="text-xs uppercase tracking-wide text-teal-500 mb-2">Movimientos</p>
-        {movs === null ? <p className="opacity-60">Cargando…</p> : movs.length === 0 ? <p className="text-teal-400">Todavía no tiene consumos.</p> : (
-          <ul className="divide-y divide-teal-900/60 rounded-lg border border-teal-900">
-            {movs.map((m) => (
-              <li key={m.id} className="px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="text-xs text-teal-500 w-20">{cuando(m.created_at)}</span>
-                <span className="flex-1 min-w-[8rem] text-teal-100">
-                  {m.tipo === "pago" ? `Pago (${medioCobroLabel(m.medio)})` : `${m.cantidad} × ${m.descripcion}`}
-                  <span className="block text-xs text-teal-500 break-all">{m.cargado_por_email || m.cobrado_por_email}</span>
-                </span>
-                <span className="font-semibold" style={{ color: m.tipo === "pago" ? BRAND.lime : "#fca5a5" }}>{m.tipo === "pago" ? "−" : "+"}{formatoPrecio(m.tipo === "pago" ? m.monto : m.cantidad * m.precio_unitario)}</span>
-                {esDueno && (anulando === m.id ? (
-                  <span className="text-xs text-red-300">¿Anular? <button type="button" disabled={busy} onClick={() => anular(m)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
-                ) : (
-                  <button type="button" onClick={() => setAnulando(m.id)} className="text-xs text-red-400">Anular</button>
-                ))}
-              </li>
-            ))}
-          </ul>
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <p className="flex-1 text-xs uppercase tracking-wide text-teal-500">Extracto</p>
+          {[["mes", "Este mes"], ["3meses", "3 meses"], ["todo", "Todo"]].map(([k, l]) => (
+            <button key={k} type="button" onClick={() => setPeriodo(k)} className={`px-2.5 py-1 rounded-full border text-xs ${periodo === k ? "border-lime-400 text-lime-400" : "border-teal-800 text-teal-300"}`}>{l}</button>
+          ))}
+        </div>
+        {movs === null ? <p className="opacity-60">Cargando…</p> : movs.length === 0 ? <p className="text-teal-400">Todavía no tiene movimientos.</p> : (
+          <div className="rounded-lg border border-teal-900 overflow-hidden">
+            <div className="grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-2 text-[11px] uppercase tracking-wide text-teal-400 border-b border-teal-900">
+              <span>Fecha</span><span>Movimiento</span><span className="text-right sm:hidden">Importe</span><span className="text-right hidden sm:block">Debe</span><span className="text-right hidden sm:block">Haber</span><span className="text-right">Saldo</span>
+            </div>
+            {periodo !== "todo" && (
+              <div className="grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-1.5 text-xs text-teal-500 border-b border-teal-900/60">
+                <span /><span>Saldo anterior</span><span /><span className="hidden sm:block" /><span className="text-right tabular-nums">{plata(anterior) || "0"}</span>
+              </div>
+            )}
+            {filas.length === 0 && <p className="px-3 py-2 text-teal-400 text-xs">Sin movimientos en este período.</p>}
+            {filas.map((m) => {
+              const id = m.id || `${m.tipo}|${m.fecha}|${m.descripcion}`;
+              const d = m.venta_id ? ventas[m.venta_id] : null;
+              return (
+                <div key={id} className="border-b border-teal-900/60 last:border-b-0" style={esPago(m) ? { backgroundColor: `${BRAND.lime}0d` } : undefined}>
+                  <button type="button" onClick={() => abrir(m)} className="w-full grid grid-cols-[2.9rem_minmax(0,1fr)_4.4rem_4.4rem] sm:grid-cols-[3.2rem_minmax(0,1fr)_4.6rem_4.6rem_5rem] gap-1 px-2 py-2 text-left items-center hover:bg-white/5">
+                    <span className="text-xs text-teal-500">{dia(m.fecha)}</span>
+                    <span className={`min-w-0 break-words leading-snug sm:truncate ${esPago(m) ? "text-lime-400" : m.tipo === "inscripcion" ? "text-amber-200" : "text-slate-100"}`}>{titulo(m)}{m.venta_id && <span className="text-teal-500"> ›</span>}</span>
+                    <span className="text-right tabular-nums sm:hidden" style={{ color: esPago(m) ? BRAND.lime : "#e2e8f0" }}>{esPago(m) ? `−${plata(m.haber)}` : plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-slate-200 hidden sm:block">{plata(m.debe)}</span>
+                    <span className="text-right tabular-nums text-lime-400 hidden sm:block">{plata(m.haber)}</span>
+                    <span className="text-right tabular-nums" style={{ color: m.saldo > 0 ? "#fca5a5" : BRAND.lime }}>{m.saldo < 0 ? `−${plata(-m.saldo)}` : plata(m.saldo) || "0"}</span>
+                  </button>
+                  {abierto === id && (
+                    <div className="px-3 pb-3 pt-1 space-y-2 text-xs">
+                      {m.venta_id ? (
+                        !d ? <p className="text-teal-400">Cargando la venta…</p> : d === "error" ? <p className="text-red-400">No se pudo cargar la venta.</p> : (
+                          <div className="rounded-lg border border-dashed border-teal-800 p-2.5 space-y-1 max-w-sm">
+                            {d.items.map((it, i) => (
+                              <p key={i} className="flex justify-between gap-2 text-slate-200"><span>{it.cantidad} × {it.descripcion}</span><span className="tabular-nums">{formatoPrecio(it.cantidad * it.precio_unitario)}</span></p>
+                            ))}
+                            {Number(d.venta.ajuste) !== 0 && <p className="flex justify-between gap-2 text-teal-400"><span>{Number(d.venta.ajuste) < 0 ? "Descuento" : "Recargo"}</span><span className="tabular-nums">{formatoPrecio(Math.abs(d.venta.ajuste))}</span></p>}
+                            <p className="flex justify-between gap-2 text-slate-100 font-semibold border-t border-teal-900 pt-1"><span>Total</span><span className="tabular-nums">{formatoPrecio(d.venta.total)}</span></p>
+                            <p className="text-teal-500">{cuando(d.venta.created_at)}{d.venta.vendido_por_email ? ` · cargó ${d.venta.vendido_por_email}` : ""}</p>
+                          </div>
+                        )
+                      ) : (
+                        <p className="text-teal-400">{cuando(m.fecha)}{m.tipo === "consumo" && m.cantidad > 1 ? ` · ${m.cantidad} × ${formatoPrecio(m.debe / m.cantidad)}` : ""}{m.por_email ? ` · ${esPago(m) ? "cobró" : "cargó"} ${m.por_email}` : ""}{m.tipo === "inscripcion" ? " · se cobra con \"Cobrar todo\" o desde Cobros del torneo" : m.tipo === "pago_inscripcion" ? " · se anula desde Cobros del torneo" : ""}</p>
+                      )}
+                      <div className="flex flex-wrap gap-3 items-center">
+                        {d && d !== "error" && <a href={linkWa(mensajeVenta(d))} target="_blank" rel="noopener noreferrer" className="text-lime-400 underline">Compartir por WhatsApp</a>}
+                        {anulable(m) && (anulando === id ? (
+                          <span className="text-red-300">{m.venta_id ? "Se anula la venta entera y vuelve el stock. " : ""}¿Anular? <button type="button" disabled={busy} onClick={() => anular(m)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
+                        ) : (
+                          <button type="button" onClick={() => setAnulando(id)} className="text-red-400">Anular</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>
@@ -19705,6 +21056,77 @@ function CategoriasEditor({ complejoId, accessToken, rubrosTabla, productos, onC
   );
 }
 
+/* Vista "Planilla" de Productos y stock (en la compu): una tabla densa que se ordena tocando la
+   columna y se recorre con las flechas (Enter abre Editar). Stock negativo o en cero en rojo,
+   en el mínimo en amarillo. Reponer va en la misma fila (los productos con talles, desde Editar). */
+const COLUMNAS_PLANILLA = [["numero", "Cód.", "text-right"], ["codigo", "Cód. barras", ""], ["nombre", "Producto", ""], ["rubro", "Categoría", ""], ["precio", "Precio", "text-right"], ["costo", "Costo", "text-right"], ["ganancia", "Gana", "text-right"], ["stock", "Stock", "text-right"]];
+const COLOR_STOCK = { negativo: "#f87171", sin: "#f87171", poco: "#fbbf24", normal: "#e2e8f0", cocina: "#64748b" };
+function PlanillaProductos({ filas, costos, esDueno, busy, orden, onOrden, reponer, onReponer, onSumar, onEditar }) {
+  const [sel, setSel] = useState(0);
+  const tablaRef = useRef(null);
+  const columnas = COLUMNAS_PLANILLA.filter(([k]) => esDueno || (k !== "costo" && k !== "ganancia"));
+  useEffect(() => { setSel((s) => Math.min(s, Math.max(0, filas.length - 1))); }, [filas.length]);
+  useEffect(() => { tablaRef.current?.querySelector(`[data-fila="${sel}"]`)?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  const tecla = (e) => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(filas.length - 1, s + 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
+    else if (e.key === "Enter" && esDueno && filas[sel]) { e.preventDefault(); onEditar(filas[sel]); }
+  };
+  const ordenar = (k) => onOrden(orden.col === k ? { col: k, asc: !orden.asc } : { col: k, asc: true });
+  const gana = (p) => (costos[p.id] == null || !(Number(p.precio) > 0) ? null : Math.round(((Number(p.precio) - costos[p.id]) / Number(p.precio)) * 100));
+  return (
+    <div ref={tablaRef} tabIndex={0} onKeyDown={tecla} className="rounded-xl border border-teal-800 overflow-auto max-h-[70vh] outline-none focus:border-teal-500" aria-label="Planilla de productos: flechas para moverse, Enter para editar">
+      <table className="w-full text-sm">
+        <thead className="sticky top-0 z-10" style={{ backgroundColor: "#0d1b22" }}>
+          <tr className="text-left text-[11px] uppercase tracking-wider text-slate-300">
+            {columnas.map(([k, l, al]) => (
+              <th key={k} className={`px-3 py-2 font-semibold ${al}`} aria-sort={orden.col === k ? (orden.asc ? "ascending" : "descending") : "none"}>
+                <button type="button" onClick={() => ordenar(k)} className={`uppercase tracking-wider hover:text-lime-400 ${orden.col === k ? "text-lime-400" : ""}`}>{l}{orden.col === k ? (orden.asc ? " ▲" : " ▼") : ""}</button>
+              </th>
+            ))}
+            <th className="px-3 py-2 font-semibold">Reponer</th>
+            {esDueno && <th className="px-3 py-2" />}
+          </tr>
+        </thead>
+        <tbody>
+          {filas.map((p, i) => {
+            const est = estadoFilaStock(p);
+            const talles = tallesDe(p);
+            const g = gana(p);
+            return (
+              <tr key={p.id} data-fila={i} onClick={() => setSel(i)} onDoubleClick={() => esDueno && onEditar(p)}
+                className={`border-t border-teal-900/70 cursor-default ${p.activo ? "" : "opacity-50"}`}
+                style={i === sel ? { backgroundColor: `${BRAND.lime}1f` } : est === "negativo" ? { backgroundColor: "#f8717114" } : undefined}>
+                <td className="px-3 py-1.5 text-right tabular-nums text-slate-300 whitespace-nowrap">{p.numero ?? "—"}</td>
+                <td className="px-3 py-1.5 tabular-nums text-teal-500 whitespace-nowrap">{p.codigo || (talles.some((t) => t.codigo) ? "por talle" : "—")}</td>
+                <td className="px-3 py-1.5 text-slate-100">{p.nombre}{!p.activo && <span className="text-xs text-teal-500"> · no está a la venta</span>}{talles.length > 0 && <span className="block text-xs text-slate-400">{talles.map((t) => `${t.talle} ${t.stock}`).join(" · ")}</span>}</td>
+                <td className="px-3 py-1.5 text-teal-300">{p.rubro || "—"}</td>
+                <td className="px-3 py-1.5 text-right tabular-nums text-slate-100">{formatoPrecio(p.precio) || "$0"}</td>
+                {esDueno && <td className="px-3 py-1.5 text-right tabular-nums text-teal-300">{costos[p.id] != null ? formatoPrecio(costos[p.id]) || "$0" : "—"}</td>}
+                {esDueno && <td className={`px-3 py-1.5 text-right tabular-nums ${g == null ? "text-teal-700" : g < 0 ? "text-red-300" : "text-lime-400"}`}>{g == null ? "—" : `${g}%`}</td>}
+                <td className="px-3 py-1.5 text-right tabular-nums font-semibold whitespace-nowrap" style={{ color: COLOR_STOCK[est] }}>
+                  {est === "cocina" ? "Cocina" : p.stock}{est === "negativo" && <span className="block text-[11px] font-normal">negativo</span>}{est === "sin" && <span className="block text-[11px] font-normal">sin stock</span>}
+                </td>
+                <td className="px-3 py-1.5" onClick={(e) => e.stopPropagation()}>
+                  {p.stock == null ? null : talles.length > 0 ? <span className="text-xs text-slate-500">desde Editar o la lista</span> : (
+                    <span className="flex items-center gap-1">
+                      <input inputMode="numeric" value={reponer[p.id] || ""} onChange={(e) => onReponer(p.id, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && reponer[p.id]) onSumar(p); }} placeholder="+ cant." aria-label={`Reponer ${p.nombre}`} className="w-16 px-2 py-1 rounded border text-sm" style={adminInput} />
+                      <button type="button" disabled={busy || !reponer[p.id]} onClick={() => onSumar(p)} className="text-xs text-lime-400 disabled:opacity-30">Sumar</button>
+                    </span>
+                  )}
+                </td>
+                {esDueno && <td className="px-3 py-1.5 text-right"><button type="button" onClick={(e) => { e.stopPropagation(); onEditar(p); }} className="text-xs text-teal-300 underline">Editar</button></td>}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {filas.length === 0 && <p className="px-3 py-3 text-teal-400">Ningún producto coincide.</p>}
+    </div>
+  );
+}
+
 function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChanged }) {
   const [editando, setEditando] = useState(null); // "nuevo" | producto
   const [form, setForm] = useState(null);
@@ -19715,6 +21137,14 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
   const [rubro, setRubro] = useState("");
   const [rubrosTabla, setRubrosTabla] = useState([]);
   const [categorias, setCategorias] = useState(false); // editor de categorías abierto
+  // Vista: "planilla" (tabla, en la compu) o "lista". Se recuerda en este navegador.
+  const [vista, setVistaEstado] = useState(() => { try { return localStorage.getItem("sp:vistaProductos") || (window.innerWidth >= 1024 ? "planilla" : "lista"); } catch { return "lista"; } });
+  const setVista = (v) => { setVistaEstado(v); try { localStorage.setItem("sp:vistaProductos", v); } catch { /* sin almacenamiento */ } };
+  const [esCompu, setEsCompu] = useState(() => window.innerWidth >= 768);
+  useEffect(() => { const f = () => setEsCompu(window.innerWidth >= 768); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  const [buscarProd, setBuscarProd] = useState("");
+  const [soloBajo, setSoloBajo] = useState(false);
+  const [orden, setOrden] = useState({ col: "nombre", asc: true });
   // Costos: los ve y los carga solo el dueño (tabla aparte, ver 20261024_mostrador.sql)
   const [costos, setCostos] = useState({}); // productoId -> costo
   const loadCostos = useCallback(async () => {
@@ -19815,7 +21245,13 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
     const g = Number(p.precio) - c;
     return `costo ${formatoPrecio(c)} · gana ${conSigno(g)}${Number(p.precio) > 0 ? ` (${Math.round((g / Number(p.precio)) * 100)}%)` : ""}`;
   };
-  const visibles = productos.filter((p) => !rubro || p.rubro === rubro);
+  const conProblema = (p) => p.stock != null && ["negativo", "sin", "poco"].includes(estadoFilaStock(p));
+  const filtrados = productos.filter((p) => (!rubro || p.rubro === rubro) && (!soloBajo || conProblema(p)));
+  const visibles = buscarProd.trim() ? planillaProductos(filtrados, { buscar: buscarProd }) : filtrados;
+  const enPlanilla = esCompu && vista === "planilla";
+  const filasPlanilla = enPlanilla ? planillaProductos(filtrados, { buscar: buscarProd, col: orden.col, asc: orden.asc, costos }) : [];
+  const negativos = productos.filter((p) => p.stock != null && Number(p.stock) < 0).length;
+  const bajos = productos.filter((p) => p.activo && conProblema(p)).length;
   const campo = "px-3 py-2 rounded-lg border text-base min-w-0";
 
   return (
@@ -19897,6 +21333,19 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
           </div>
         </div>
       )}
+      {productos.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={buscarProd} onChange={(e) => setBuscarProd(e.target.value)} placeholder="Buscar por nombre, n.º o código" aria-label="Buscar producto" className="flex-1 min-w-[12rem] px-3 py-2 rounded-lg border text-base" style={adminInput} />
+          {bajos > 0 && <button type="button" onClick={() => setSoloBajo(!soloBajo)} className={`px-3 py-1.5 rounded-full border text-sm ${soloBajo ? "border-amber-300 text-amber-300" : "border-teal-800 text-amber-200"}`}>{soloBajo ? "✓ " : ""}Stock bajo o sin stock ({bajos}){negativos > 0 ? ` · ${negativos} en negativo` : ""}</button>}
+          {esCompu && (
+            <div className="flex rounded-lg border border-teal-800 p-0.5" role="radiogroup" aria-label="Vista">
+              {[["planilla", "Planilla"], ["lista", "Lista"]].map(([k, l]) => (
+                <button key={k} type="button" role="radio" aria-checked={vista === k} onClick={() => setVista(k)} className="px-3 py-1 rounded-md text-sm" style={vista === k ? { backgroundColor: `${BRAND.lime}1f`, color: BRAND.lime } : { color: "#cbd5e1" }}>{l}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {rubros.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {[["", "Todos"], ...rubros.map((r) => [r, r])].map(([k, l]) => (
@@ -19904,7 +21353,13 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
           ))}
         </div>
       )}
-      {productos.length === 0 ? <p className="text-teal-400">Todavía no hay productos.</p> : (
+      {productos.length === 0 ? <p className="text-teal-400">Todavía no hay productos.</p> : enPlanilla ? (
+        <>
+          <PlanillaProductos filas={filasPlanilla} costos={costos} esDueno={esDueno} busy={busy} orden={orden} onOrden={setOrden}
+            reponer={reponer} onReponer={(id, v) => setReponer((x) => ({ ...x, [id]: v }))} onSumar={sumarStock} onEditar={(p) => { abrir(p); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+          <p className="text-xs text-slate-500">{filasPlanilla.length} producto{filasPlanilla.length === 1 ? "" : "s"} · tocá una columna para ordenar · flechas ↑ ↓ para moverte{esDueno ? " · Enter o doble clic para editar" : ""}</p>
+        </>
+      ) : (
         <ul className="divide-y divide-teal-900/60 rounded-lg border border-teal-900">
           {visibles.map((p) => {
             const talles = tallesDe(p);
@@ -19915,6 +21370,7 @@ function ProductosConfig({ complejoId, productos, accessToken, esDueno, onChange
                   <span className="block text-xs text-teal-400">
                     {p.rubro && !rubro && <span className="text-teal-500">{p.rubro} · </span>}
                     {formatoPrecio(p.precio)} · {p.stock == null ? "no controla stock (Cocina)" : <span className={pocoStock(p) ? "text-amber-300" : ""}>quedan {p.stock}</span>}
+                    {p.numero != null && <span className="text-teal-600"> · n.º {p.numero}</span>}
                     {p.codigo && <span className="text-teal-600"> · código {p.codigo}</span>}
                   </span>
                   {talles.length > 0 && (
@@ -20291,7 +21747,7 @@ function AdminTournament({ enPanel = false, tournament, update: save, onBack, in
               <Toggle
                 checked={esPublico(tournament)}
                 onChange={(v) => {
-                  if (v && creditos && !creditos.pagado && creditos.disponibles === 0) { setAvisoPublico("No te quedan torneos para publicar. Escribinos a smashpoint.arg@gmail.com para sumar uno."); return; }
+                  if (v && creditos && !creditos.pagado && creditos.disponibles === 0) { setAvisoPublico("No te quedan torneos para publicar. Escribinos a klubikapp@gmail.com para sumar uno."); return; }
                   setAvisoPublico("");
                   update({ ...tournament, publico: v });
                   if (v && creditos && !creditos.pagado) setTimeout(recargarPlan, 2500); // el crédito se descuenta al guardar
@@ -20512,7 +21968,7 @@ function useTournamentSaver(session, setTournaments, setSaveNotice) {
           if (changes && err.pgCode === "PGRST202") { partidosEnabled.current = false; pending.current[id] = pending.current[id] || mine; continue; }
           if (err.pgCode === "PGRST202") { await saveWholeList().catch(() => {}); continue; }
           pending.current[id] = pending.current[id] || mine; // se reintenta con el próximo cambio
-          setSaveNotice(err.code === "sin_creditos" ? "No te quedan torneos para publicar. Escribinos a smashpoint.arg@gmail.com para sumar uno." : err.code === "plan_vencido" ? "Tu plan está vencido: no se pueden crear torneos nuevos. Escribinos a smashpoint.arg@gmail.com para renovarlo." : err.code === "no_autorizado" ? "No tenés permiso para guardar este torneo." : "No se pudo guardar el último cambio. Revisá la conexión: se vuelve a intentar con el próximo cambio.");
+          setSaveNotice(err.code === "sin_creditos" ? "No te quedan torneos para publicar. Escribinos a klubikapp@gmail.com para sumar uno." : err.code === "plan_vencido" ? "Tu plan está vencido: no se pueden crear torneos nuevos. Escribinos a klubikapp@gmail.com para renovarlo." : err.code === "no_autorizado" ? "No tenés permiso para guardar este torneo." : "No se pudo guardar el último cambio. Revisá la conexión: se vuelve a intentar con el próximo cambio.");
           return;
         }
         if (changes && res?.estado === "ok") {
@@ -20639,6 +22095,13 @@ function SmashPointAppInner() {
     supabaseRpc("mi_plan", {}, session.accessToken).then((rows) => setMisPlanes(rows || [])).catch(() => {});
   }, [session?.accessToken, session?.role]);
   useEffect(() => { recargarPlan(); }, [recargarPlan]);
+  // Los complejos se piden al abrir la página; al entrar al panel se vuelven a pedir, por si ese
+  // primer pedido falló (sin complejos el panel queda solo con Torneos y Caja). Si este también
+  // falla, se deja la lista que ya había.
+  useEffect(() => {
+    if (!session?.id || session.role === "creador") return;
+    supabaseTable("complejos?select=*").then((rows) => { if (Array.isArray(rows)) setComplejos(rows); }).catch(() => {});
+  }, [session?.id, session?.role]);
   const planCtx = useMemo(() => ({ filas: misPlanes, recargar: recargarPlan }), [misPlanes, recargarPlan]);
   const [saveNotice, setSaveNotice] = useState(null);
   const saver = useTournamentSaver(session, setTournaments, setSaveNotice);

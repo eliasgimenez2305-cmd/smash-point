@@ -158,7 +158,7 @@ function drawLogo(ctx, img, cx, cy, r, fallbackText) {
 }
 
 /* Dibuja una página del fixture en el canvas (1080x1920). logo: imagen del complejo (o null);
-   brandLogo: el logo de Smash Point para el pie. */
+   brandLogo: el logo de KlubikApp para el pie. */
 export function drawFixture(canvas, page, tournamentName, logo, brandLogo) {
   canvas.width = FIXTURE_WIDTH;
   canvas.height = FIXTURE_HEIGHT;
@@ -286,15 +286,19 @@ export function drawFixture(canvas, page, tournamentName, logo, brandLogo) {
   ctx.strokeStyle = C.lime;
   ctx.stroke();
 
-  // Pie: Smash Point
+  // Pie: KlubikApp
   const fy = H - footerH / 2 - 10;
   ctx.textAlign = "left";
   ctx.font = `30px ${DISPLAY}`;
-  const label = "SMASH POINT";
-  const lw = ctx.measureText(label).width;
+  const parte1 = "Klubik", parte2 = "App";
+  const w1 = ctx.measureText(parte1).width;
+  const lw = w1 + ctx.measureText(parte2).width;
   const size = 64, gap = 18;
   const startX = (W - (brandLogo ? size + gap : 0) - lw) / 2;
   if (brandLogo) ctx.drawImage(brandLogo, startX, fy - size / 2, size, size * (brandLogo.height / brandLogo.width));
+  const nx = startX + (brandLogo ? size + gap : 0);
   ctx.fillStyle = C.ink;
-  ctx.fillText(label, startX + (brandLogo ? size + gap : 0), fy + 11);
+  ctx.fillText(parte1, nx, fy + 11);
+  ctx.fillStyle = C.lime;
+  ctx.fillText(parte2, nx + w1, fy + 11);
 }
