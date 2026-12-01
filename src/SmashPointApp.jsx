@@ -20,6 +20,8 @@ import { duplicarTorneo, nombreSiguiente } from "./duplicar.js";
 import { claveEquipo, leerFixture, revisarFixture, todosContraTodos, armarSemis, cruceFinal } from "./liga.js";
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
 import { canchasTransmision } from "./transmision.js";
+import { usuarioEmpleado, mailDeEmpleado, esMailDeEmpleado, quienEs, problemaUsuario, claveSugerida } from "./empleados.js";
+import { crucesGrupo4, esCruceActual, puedeCambiarCruces, aplicarCruces } from "./grupos.js";
 import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope, movimientosProveedor } from "./cuentas.js";
 import { estadoCliente, ESTADOS_PLAN, incluyePlan, motivoPublicidadOculta } from "./planes.js";
 import { separarNombre, nombreJugador, nombrePareja, jugadoresConPerfil, perfilesEnTorneo, rankingPorJugador } from "./jugadores.js";
@@ -185,6 +187,23 @@ async function callAdminOrganizers(accessToken, payload) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "No se pudo completar la operación.");
+  return data;
+}
+
+/* Empleados con usuario y contraseña: los crea, les cambia la contraseña o los da de baja el dueño
+   del complejo, por la Edge Function "empleados" (necesita la service_role key, que nunca está en el
+   navegador). Ver supabase/functions/empleados y 20261062_empleados_usuario.sql */
+async function callEmpleados(accessToken, payload) {
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/functions/v1/empleados`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify(payload),
+    });
+  } catch { throw new Error("No hay conexión. Probá de nuevo."); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "No se pudo completar. Probá de nuevo en un rato.");
   return data;
 }
 
@@ -7053,6 +7072,8 @@ function CuentaForm({ jugadorApi, onEntro, modoInicial = "entrar" }) {
   const mail = usuario.trim().toLowerCase();
   const mailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail);
   const telefono = esMail ? null : normalizeArPhone(usuario);
+  // Empleado con usuario (lo crea el dueño del complejo; ver src/empleados.js)
+  const empleado = esMail || telefono ? null : usuarioEmpleado(usuario);
   const cambiar = (m) => { setModo(m); setError(""); setAviso(""); setSinConfirmar(false); setCodigo(""); };
   const conPerfil = async (j) => {
     // Cuenta con teléfono sin sus datos todavía: primero reclama su perfil (o se crea uno)
@@ -7061,14 +7082,14 @@ function CuentaForm({ jugadorApi, onEntro, modoInicial = "entrar" }) {
   };
 
   const entrar = async () => {
-    if (!password || (esMail ? !mailOk : !telefono)) { setError(esMail ? "Completá mail y contraseña." : "Completá tu teléfono (con característica) y tu contraseña."); return; }
+    if (!password || (esMail ? !mailOk : !telefono && !empleado)) { setError(esMail ? "Completá mail y contraseña." : conCuentas ? "Completá tu teléfono (con característica), tu mail o tu usuario, y tu contraseña." : "Completá tu mail o tu usuario, y tu contraseña."); return; }
     setBusy(true); setError(""); setSinConfirmar(false);
     try {
-      const j = await jugadorApi.login(esMail ? await supabaseSignIn(mail, password) : await supabaseSignInTelefono(telefono, password));
+      const j = await jugadorApi.login(esMail ? await supabaseSignIn(mail, password) : empleado ? await supabaseSignIn(mailDeEmpleado(empleado), password) : await supabaseSignInTelefono(telefono, password));
       await conPerfil(j);
     } catch (e) {
       const texto = cuentaErrorText(e);
-      setError(esMail || texto !== CUENTA_ERRORES.invalid_credentials ? texto : "Teléfono o contraseña incorrectos.");
+      setError(esMail || texto !== CUENTA_ERRORES.invalid_credentials ? texto : empleado ? "Usuario o contraseña incorrectos." : "Teléfono o contraseña incorrectos.");
       setSinConfirmar(texto === CUENTA_ERRORES.email_not_confirmed || texto === CUENTA_ERRORES.phone_not_confirmed);
       setBusy(false);
     }
@@ -7087,6 +7108,10 @@ function CuentaForm({ jugadorApi, onEntro, modoInicial = "entrar" }) {
   const recuperar = async () => {
     setBusy(true); setError("");
     try {
+      if (!esMail && !telefono && empleado) {
+        setError("Tu usuario y tu contraseña te los dio el dueño del complejo: pedile que te ponga una contraseña nueva.");
+        setBusy(false); return;
+      }
       if (esMail) {
         if (!mailOk) { setError("Revisá el mail."); setBusy(false); return; }
         await supabaseRequestPasswordReset(mail);
@@ -7193,8 +7218,8 @@ function CuentaForm({ jugadorApi, onEntro, modoInicial = "entrar" }) {
       <input
         type={modo === "crear" ? "tel" : "text"} inputMode={modo === "crear" ? "tel" : undefined} autoComplete={modo === "crear" ? "tel" : "username"}
         value={usuario} onChange={(e) => setUsuario(e.target.value)} onKeyDown={(e) => e.key === "Enter" && enviar()}
-        placeholder={modo === "crear" ? "Tu teléfono (Ej: 3446 123456)" : conCuentas ? "Teléfono o mail" : "Mail"}
-        className={inputCls} style={adminInput} aria-label={modo === "crear" ? "Teléfono" : "Teléfono o mail"} autoFocus
+        placeholder={modo === "crear" ? "Tu teléfono (Ej: 3446 123456)" : modo === "recuperar" ? (conCuentas ? "Teléfono o mail" : "Mail") : conCuentas ? "Teléfono, mail o usuario" : "Mail o usuario"}
+        className={inputCls} style={adminInput} aria-label={modo === "crear" ? "Teléfono" : "Teléfono, mail o usuario"} autoFocus
       />
       {modo === "crear" && usuario && !telefono && <p className="text-xs text-amber-400">Con característica, sin el 0 ni el 15. Ej: 3446 123456</p>}
       {modo !== "recuperar" && campoClave(modo === "crear" ? "Contraseña (mínimo 8 caracteres)" : "Contraseña", modo === "crear")}
@@ -9386,7 +9411,7 @@ function Login({ jugadorApi, onEntro, onBack, aviso }) {
         </div>
         <div className="border border-teal-800 rounded-xl p-6 bg-teal-950/40">
           <h1 className="text-lg font-semibold mb-1" style={F.body}>Tu cuenta</h1>
-          <p className="text-sm text-teal-400 mb-4" style={F.body}>{conCuentas ? "Con tu cuenta reservás turnos en cualquier complejo. Si trabajás en uno u organizás torneos, también entrás a tu panel." : "Entrá con el mail y la contraseña de tu cuenta de organizador."}</p>
+          <p className="text-sm text-teal-400 mb-4" style={F.body}>{conCuentas ? "Con tu cuenta reservás turnos en cualquier complejo. Si trabajás en uno u organizás torneos, también entrás a tu panel." : "Entrá con el mail y la contraseña de tu cuenta de organizador. Si trabajás en un complejo, con el usuario y la contraseña que te dio el dueño."}</p>
           {aviso && <p className="text-sm text-lime-400 mb-3" style={F.body}>{aviso}</p>}
           <CuentaForm jugadorApi={jugadorApi} onEntro={onEntro} />
         </div>
@@ -11902,7 +11927,7 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
       ) : seccion === "perfil" && !colaborador ? (() => {
         // Dos columnas que crecen cada una por su lado (sin huecos): a la izquierda el perfil (datos y
         // ficha del complejo), a la derecha los empleados. Sin empleados, la ficha va a la derecha.
-        const conEmpleados = funciones.cuentas && complejos.length > 0;
+        const conEmpleados = complejos.length > 0; // los empleados con usuario no dependen de Cuentas
         const fichas = funciones.reservas && complejos.map((c) => (
           <div key={`ficha-${c.id}`} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
             <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Ficha del complejo · {nombreComplejo(c.id)}</h2>
@@ -11934,7 +11959,7 @@ function AdminHome({ torneoAbierto = null, onCerrarTorneo, organizer, tournament
           {conEmpleados && complejos.map((c) => (
             <div key={c.id} className="rounded-xl border border-teal-800 p-4 min-w-0" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
               <h2 className="text-sm uppercase tracking-wide text-teal-400 mb-3">Empleados{complejos.length > 1 ? ` · ${nombreComplejo(c.id)}` : ""}</h2>
-              <ColaboradoresConfig complejoId={c.id} modulos={c} accessToken={organizer.accessToken} />
+              <ColaboradoresConfig complejoId={c.id} modulos={c} accessToken={organizer.accessToken} conCuentas={!!funciones.cuentas} />
             </div>
           ))}
           </div>
@@ -12279,9 +12304,11 @@ const PERMISOS_COLABORADOR = [
   ["p_consumos", "Cantina", "Vender en el mostrador, anotar consumos a las cuentas, cobrarlas y reponer stock."],
 ];
 
-/* Colaboradores del complejo (empleados): el dueño agrega su mail y elige qué puede hacer cada uno.
-   Ellos entran con su cuenta (mail y contraseña) usando ese mail. */
-function ColaboradoresConfig({ complejoId, modulos = {}, accessToken }) {
+/* Empleados del complejo. El dueño los da de alta con un usuario y una contraseña que elige él (ver
+   20261062_empleados_usuario.sql y la Edge Function "empleados"), y con Cuentas prendida también por
+   teléfono (el empleado usa su propia cuenta). A cada uno le elige qué puede hacer. La contraseña se
+   muestra solo al crearla o cambiarla: después no se puede ver, se cambia por otra. */
+function ColaboradoresConfig({ complejoId, modulos = {}, accessToken, conCuentas = false }) {
   // Solo los permisos de los módulos que tiene el complejo (los marca el plan, ver 20261023_modulos_complejo.sql)
   const reservas = modulos.modulo_reservas !== false;
   const cantina = modulos.modulo_cantina !== false;
@@ -12298,29 +12325,47 @@ function ColaboradoresConfig({ complejoId, modulos = {}, accessToken }) {
     reservas ? "bloquear jugadores" : "",
     "tu perfil",
   ].filter(Boolean);
+  // Permisos que vienen marcados al crear uno nuevo: lo del día a día (cantina y agenda)
+  const permisosIniciales = () => ({ p_consumos: cantina, p_agenda: reservas, p_resultados: false, p_torneos: false, p_canchas: false });
   const [lista, setLista] = useState(null);
-  // Los empleados se cargan por teléfono (ver 20261041_telefonos_empleados.sql); los de antes, por
-  // mail, siguen funcionando
-  const [form, setForm] = useState({ telefono: "", nombre: "" });
+  const [modo, setModo] = useState("usuario"); // usuario | telefono (solo con Cuentas prendida)
+  const [form, setForm] = useState({ telefono: "", nombre: "", usuario: "", clave: "", permisos: permisosIniciales() });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [quitando, setQuitando] = useState(null);
+  const [clave, setClave] = useState(null); // { id, valor } mientras cambia la contraseña de uno
+  const [datos, setDatos] = useState(null); // { nombre, usuario, clave, nueva } para pasarle al empleado
   const base = `colaboradores?complejo_id=eq.${encodeURIComponent(complejoId)}`;
   const uno = (c) => `${base}&id=eq.${c.id}`;
+  const entrada = `${window.location.origin}${window.location.pathname}#complejo`;
 
   const load = useCallback(async () => {
     try { setLista(await supabaseTable(`${base}&order=created_at.asc`, { accessToken })); setError(""); }
-    catch { setError("No se pudieron cargar los colaboradores."); }
+    catch { setError("No se pudieron cargar los empleados."); }
   }, [base, accessToken]);
   useEffect(() => { load(); }, [load]);
 
-  const agregar = async () => {
+  const agregarConUsuario = async () => {
+    const usuario = form.usuario.trim().toLowerCase();
+    const problema = problemaUsuario(usuario);
+    if (problema) { setError(problema); return; }
+    if (form.clave.length < 8) { setError("La contraseña tiene que tener al menos 8 caracteres (tocá \"Inventar una\" si querés)."); return; }
+    setBusy(true); setError("");
+    try {
+      await callEmpleados(accessToken, { action: "crear", complejo_id: complejoId, usuario, password: form.clave, nombre: form.nombre.trim(), permisos: form.permisos });
+      setDatos({ nombre: form.nombre.trim(), usuario, clave: form.clave, nueva: true });
+      setForm({ telefono: "", nombre: "", usuario: "", clave: "", permisos: permisosIniciales() });
+      load();
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
+  const agregarPorTelefono = async () => {
     const telefono = normalizeArPhone(form.telefono);
     if (!telefono) { setError("Revisá el teléfono: con característica, sin el 0 ni el 15. Ej: 3446 123456"); return; }
     setBusy(true); setError("");
     try {
-      await supabaseTable("colaboradores", { method: "POST", body: { complejo_id: complejoId, telefono, nombre: form.nombre.trim() || null }, accessToken, prefer: "return=minimal" });
-      setForm({ telefono: "", nombre: "" });
+      await supabaseTable("colaboradores", { method: "POST", body: { complejo_id: complejoId, telefono, nombre: form.nombre.trim() || null, ...form.permisos }, accessToken, prefer: "return=minimal" });
+      setForm({ telefono: "", nombre: "", usuario: "", clave: "", permisos: permisosIniciales() });
       load();
     } catch (e) { setError(e.pgCode === "23505" ? "Ese teléfono ya está en la lista." : reservaErrorText(e)); }
     finally { setBusy(false); }
@@ -12328,72 +12373,157 @@ function ColaboradoresConfig({ complejoId, modulos = {}, accessToken }) {
   const quitar = async (c) => {
     setBusy(true); setError("");
     try {
-      await supabaseTable(uno(c), { method: "DELETE", accessToken, prefer: "return=minimal" });
+      if (c.usuario) await callEmpleados(accessToken, { action: "baja", id: c.id });
+      else await supabaseTable(uno(c), { method: "DELETE", accessToken, prefer: "return=minimal" });
       setQuitando(null);
       load();
-    } catch (e) { setError(reservaErrorText(e)); }
+    } catch (e) { setError(e.message || reservaErrorText(e)); }
     finally { setBusy(false); }
   };
-  const entrada = `${window.location.origin}${window.location.pathname}#complejo`;
+  const cambiarClave = async (c) => {
+    if ((clave?.valor || "").length < 8) { setError("La contraseña tiene que tener al menos 8 caracteres."); return; }
+    setBusy(true); setError("");
+    try {
+      await callEmpleados(accessToken, { action: "clave", id: c.id, password: clave.valor });
+      setDatos({ nombre: c.nombre || "", usuario: c.usuario, clave: clave.valor, nueva: false });
+      setClave(null);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  };
   const cambiarPermiso = async (c, campo, valor) => {
     setLista((l) => l.map((x) => (x.id === c.id ? { ...x, [campo]: valor } : x)));
     try {
       await supabaseTable(uno(c), { method: "PATCH", body: { [campo]: valor }, accessToken, prefer: "return=minimal" });
     } catch (e) { setError(reservaErrorText(e)); load(); }
   };
+  const textoDatos = datos ? `Tu acceso a ${NOMBRE_APP}${datos.nombre ? ` (${datos.nombre})` : ""}\nEntrá en: ${entrada}\nUsuario: ${datos.usuario}\nContraseña: ${datos.clave}` : "";
+  const [copiado, setCopiado] = useState(false);
+  const copiar = async () => {
+    try { await navigator.clipboard.writeText(textoDatos); setCopiado(true); setTimeout(() => setCopiado(false), 2000); } catch {}
+  };
+  const pestana = (k, l) => (
+    <button key={k} type="button" onClick={() => { setModo(k); setError(""); }} className="flex-1 py-1.5 rounded-full font-semibold text-xs" style={modo === k ? { backgroundColor: BRAND.lime, color: "#14181f" } : { color: "#cbd5e1" }}>{l}</button>
+  );
+  const casillas = (valores, onCambio, prefijo) => (
+    <div className="grid gap-2 sm:grid-cols-2">
+      {permisos.map(([campo, titulo, ayuda]) => (
+        <label key={campo} className="flex items-start gap-2 cursor-pointer">
+          <input type="checkbox" className="mt-1" checked={!!valores[campo]} onChange={(e) => onCambio(campo, e.target.checked)} aria-label={`${prefijo}${titulo}`} />
+          <span>
+            <span className="text-teal-100">{titulo}</span>
+            <span className="block text-xs text-teal-500">{ayuda}</span>
+          </span>
+        </label>
+      ))}
+    </div>
+  );
 
   return (
     <div className="space-y-4 text-sm">
       <p className="text-teal-300">
-        Tus empleados se crean una cuenta (o usan la que ya tienen) con el teléfono que cargues acá, desde "Ingresar" arriba a la derecha del sitio (o directo en <span className="text-teal-100 break-all">{entrada}</span>), y en Mi cuenta les aparece el panel. Con esa misma cuenta pueden reservar turnos en cualquier complejo.
-        A cada uno le elegís qué puede hacer. Siempre quedan para vos: {tuyo.slice(0, -1).join(", ")} y {tuyo[tuyo.length - 1]}.
+        Dale a cada empleado un usuario y una contraseña: entra con eso desde <span className="text-teal-100 break-all">{entrada}</span> (o desde "Acceso organizadores", al pie del sitio) y ve el panel del complejo con lo que le permitas.
+        {conCuentas ? " Si ya tiene cuenta con su teléfono, también lo podés agregar por teléfono." : ""}
+        {" "}Siempre quedan para vos: {tuyo.slice(0, -1).join(", ")} y {tuyo[tuyo.length - 1]}.
       </p>
-      <div className="border border-teal-800 rounded-lg p-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto] items-end">
-        <div>
-          <label className="block text-xs text-teal-400 mb-1" htmlFor="colab-tel">Teléfono</label>
-          <input id="colab-tel" type="tel" inputMode="tel" value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} onKeyDown={(e) => e.key === "Enter" && agregar()} placeholder="Ej: 3446 123456" className="w-full px-3 py-2 rounded border" style={adminInput} />
+
+      {datos && (
+        <div className="rounded-lg border border-lime-400/60 p-3 space-y-2" style={{ backgroundColor: "rgba(170,242,3,0.06)" }}>
+          <p className="text-lime-400 font-semibold">{datos.nueva ? `Listo: ${datos.nombre || datos.usuario} ya puede entrar.` : `Contraseña nueva para ${datos.nombre || datos.usuario}.`} Pasale estos datos:</p>
+          <p className="text-teal-100">Usuario: <span className="font-mono font-semibold">{datos.usuario}</span></p>
+          <p className="text-teal-100">Contraseña: <span className="font-mono font-semibold">{datos.clave}</span></p>
+          <p className="text-xs text-amber-300">Anotala ahora: después no se puede ver. Si se la olvida, le ponés otra con "Cambiar contraseña".</p>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={copiar} className="px-3 py-1.5 rounded-lg border border-lime-400/70 text-lime-400 text-xs font-semibold">{copiado ? "¡Copiado!" : "Copiar para mandarle"}</button>
+            <button type="button" onClick={() => setDatos(null)} className="text-xs text-teal-400">Ya lo anoté</button>
+          </div>
         </div>
+      )}
+
+      <div className="border border-teal-800 rounded-lg p-3 space-y-3">
+        {conCuentas && (
+          <div className="flex gap-1 p-1 rounded-full border border-teal-800 max-w-sm">
+            {pestana("usuario", "Con usuario y contraseña")}
+            {pestana("telefono", "Por teléfono")}
+          </div>
+        )}
+        {modo === "usuario" || !conCuentas ? (
+          <div className="grid gap-3 sm:grid-cols-3 items-end">
+            <div>
+              <label className="block text-xs text-teal-400 mb-1" htmlFor="emp-nombre">Nombre (opcional)</label>
+              <input id="emp-nombre" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} maxLength={60} placeholder="Ej: Lucía" className="w-full px-3 py-2 rounded border" style={adminInput} />
+            </div>
+            <div>
+              <label className="block text-xs text-teal-400 mb-1" htmlFor="emp-usuario">Usuario</label>
+              <input id="emp-usuario" value={form.usuario} onChange={(e) => setForm({ ...form, usuario: e.target.value.toLowerCase().replace(/\s/g, "") })} maxLength={30} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" placeholder="Ej: mono.lucia" className="w-full px-3 py-2 rounded border" style={adminInput} />
+            </div>
+            <div>
+              <label className="block text-xs text-teal-400 mb-1" htmlFor="emp-clave">Contraseña</label>
+              <input id="emp-clave" value={form.clave} onChange={(e) => setForm({ ...form, clave: e.target.value })} maxLength={72} autoComplete="new-password" spellCheck={false} placeholder="Mínimo 8" className="w-full px-3 py-2 rounded border font-mono" style={adminInput} />
+              <button type="button" onClick={() => setForm({ ...form, clave: claveSugerida() })} className="text-xs text-teal-400 hover:text-lime-400 mt-1">Inventar una</button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 items-end">
+            <div>
+              <label className="block text-xs text-teal-400 mb-1" htmlFor="colab-tel">Teléfono</label>
+              <input id="colab-tel" type="tel" inputMode="tel" value={form.telefono} onChange={(e) => setForm({ ...form, telefono: e.target.value })} placeholder="Ej: 3446 123456" className="w-full px-3 py-2 rounded border" style={adminInput} />
+            </div>
+            <div>
+              <label className="block text-xs text-teal-400 mb-1" htmlFor="colab-nombre">Nombre (opcional)</label>
+              <input id="colab-nombre" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} maxLength={60} className="w-full px-3 py-2 rounded border" style={adminInput} />
+            </div>
+          </div>
+        )}
         <div>
-          <label className="block text-xs text-teal-400 mb-1" htmlFor="colab-nombre">Nombre (opcional)</label>
-          <input id="colab-nombre" value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} maxLength={60} className="w-full px-3 py-2 rounded border" style={adminInput} />
+          <p className="text-xs text-teal-400 mb-2">Qué puede hacer</p>
+          {casillas(form.permisos, (campo, v) => setForm({ ...form, permisos: { ...form.permisos, [campo]: v } }), "Nuevo: ")}
         </div>
-        <button type="button" disabled={busy} onClick={agregar} className="px-4 py-2 rounded font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Agregar</button>
+        <button type="button" disabled={busy} onClick={modo === "usuario" || !conCuentas ? agregarConUsuario : agregarPorTelefono} className="px-4 py-2 rounded font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{busy ? "Agregando…" : "Agregar empleado"}</button>
       </div>
       {error && <p className="text-red-400">{error}</p>}
       {lista === null ? (
         !error && <p className="opacity-60">Cargando…</p>
       ) : lista.length === 0 ? (
-        <p className="text-teal-400">Todavía no agregaste colaboradores.</p>
+        <p className="text-teal-400">Todavía no agregaste empleados.</p>
       ) : (
         <ul className="space-y-2">
-          {lista.map((c) => (
-            <li key={c.id} className="border border-teal-800 rounded-lg p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex-1 min-w-[12rem]">
-                  <p className="text-teal-100 font-semibold">{c.nombre || (c.telefono ? formatArPhone(c.telefono) : c.email)}</p>
-                  {c.nombre && <p className="text-teal-400 break-all">{c.telefono ? formatArPhone(c.telefono) : c.email}</p>}
+          {lista.map((c) => {
+            const dato = c.usuario ? `Usuario: ${c.usuario}` : c.telefono ? formatArPhone(c.telefono) : c.email;
+            const sinEntrar = !c.usuario && !conCuentas;
+            return (
+              <li key={c.id} className="border border-teal-800 rounded-lg p-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="flex-1 min-w-[12rem]">
+                    <p className="text-teal-100 font-semibold">{c.nombre || dato}</p>
+                    {c.nombre && <p className="text-teal-400 break-all">{dato}</p>}
+                    {sinEntrar && <p className="text-xs text-amber-400">Por ahora no puede entrar: se carga por teléfono cuando estén las cuentas de jugadores. Dale un usuario.</p>}
+                  </div>
+                  {c.usuario && clave?.id !== c.id && quitando !== c.id && (
+                    <button type="button" onClick={() => { setClave({ id: c.id, valor: "" }); setError(""); }} className="text-teal-300 hover:text-lime-400">Cambiar contraseña</button>
+                  )}
+                  {quitando === c.id ? (
+                    <span className="text-red-300">¿Quitarlo?{c.usuario ? " Ya no va a poder entrar." : ""} <button type="button" disabled={busy} onClick={() => quitar(c)} className="font-semibold text-red-400 ml-1">Sí, quitar</button> <button type="button" onClick={() => setQuitando(null)} className="text-teal-400 ml-2">No</button></span>
+                  ) : clave?.id !== c.id && (
+                    <button type="button" onClick={() => setQuitando(c.id)} className="text-red-400">Quitar</button>
+                  )}
                 </div>
-                {quitando === c.id ? (
-                  <span className="text-red-300">¿Quitarlo? <button type="button" disabled={busy} onClick={() => quitar(c)} className="font-semibold text-red-400 ml-1">Sí, quitar</button> <button type="button" onClick={() => setQuitando(null)} className="text-teal-400 ml-2">No</button></span>
-                ) : (
-                  <button type="button" onClick={() => setQuitando(c.id)} className="text-red-400">Quitar</button>
+                {clave?.id === c.id && (
+                  <div className="mt-3 flex flex-wrap items-end gap-3">
+                    <div>
+                      <label className="block text-xs text-teal-400 mb-1" htmlFor={`clave-${c.id}`}>Contraseña nueva</label>
+                      <input id={`clave-${c.id}`} value={clave.valor} onChange={(e) => setClave({ ...clave, valor: e.target.value })} onKeyDown={(e) => e.key === "Enter" && cambiarClave(c)} maxLength={72} autoComplete="new-password" spellCheck={false} placeholder="Mínimo 8" className="px-3 py-2 rounded border font-mono" style={adminInput} autoFocus />
+                    </div>
+                    <button type="button" onClick={() => setClave({ ...clave, valor: claveSugerida() })} className="text-xs text-teal-400 hover:text-lime-400 pb-2">Inventar una</button>
+                    <button type="button" disabled={busy} onClick={() => cambiarClave(c)} className="px-3 py-2 rounded font-semibold disabled:opacity-50" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{busy ? "Guardando…" : "Guardar"}</button>
+                    <button type="button" onClick={() => setClave(null)} className="text-teal-400 pb-2">Cancelar</button>
+                  </div>
                 )}
-              </div>
-              {c.p_agenda !== undefined && (
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {permisos.map(([campo, titulo, ayuda]) => (
-                    <label key={campo} className="flex items-start gap-2 cursor-pointer">
-                      <input type="checkbox" className="mt-1" checked={!!c[campo]} onChange={(e) => cambiarPermiso(c, campo, e.target.checked)} />
-                      <span>
-                        <span className="text-teal-100">{titulo}</span>
-                        <span className="block text-xs text-teal-500">{ayuda}</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </li>
-          ))}
+                {c.p_agenda !== undefined && (
+                  <div className="mt-3">{casillas(c, (campo, v) => cambiarPermiso(c, campo, v), `${c.nombre || c.usuario || "Empleado"}: `)}</div>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>
@@ -12405,6 +12535,7 @@ function ColaboradoresConfig({ complejoId, modulos = {}, accessToken }) {
    panel de organizador. Se llega también con #complejo en la dirección (el link viejo de empleados). */
 function CuentaHome({ jugadorApi, venues, esOrganizador, conPanelOrganizador, aviso, onEntrarComplejo, onPanelOrganizador, onIngresar, onReservar, onSalir }) {
   const { jugador } = jugadorApi;
+  const { cuentas: conCuentas } = React.useContext(FuncionesContext);
   const [complejos, setComplejos] = useState(null);
   const [error, setError] = useState("");
   const jugadorId = jugador?.id;
@@ -12425,8 +12556,8 @@ function CuentaHome({ jugadorApi, venues, esOrganizador, conPanelOrganizador, av
     return (
       <div className="px-6 py-8 max-w-md mx-auto" style={F.body}>
         <h1 className="text-xl mb-4" style={F.display}>MI CUENTA</h1>
-        <p className="text-sm text-teal-300 mb-4">Ingresá con tu teléfono y contraseña. Si trabajás en un complejo, usá el teléfono que te cargó el dueño.</p>
-        <button type="button" onClick={onIngresar} className="px-4 py-2.5 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>Ingresar o crear cuenta</button>
+        <p className="text-sm text-teal-300 mb-4">Si trabajás en un complejo, entrá con el usuario y la contraseña que te dio el dueño{conCuentas ? " (o con el teléfono que te cargó)" : ""}.</p>
+        <button type="button" onClick={onIngresar} className="px-4 py-2.5 rounded-lg font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>{conCuentas ? "Ingresar o crear cuenta" : "Ingresar"}</button>
         <button type="button" onClick={onReservar} className="block mt-6 text-sm text-teal-400 hover:text-lime-400">← Volver al sitio</button>
       </div>
     );
@@ -12444,10 +12575,11 @@ function CuentaHome({ jugadorApi, venues, esOrganizador, conPanelOrganizador, av
         <h1 className="text-xl" style={F.display}>MI CUENTA</h1>
         <button type="button" onClick={onSalir} className="text-sm text-teal-400 hover:text-lime-400">Cerrar sesión</button>
       </div>
-      <p className="text-xs text-teal-500 mb-5 break-all">{jugador.email || formatArPhone(jugador.phone)}</p>
+      <p className="text-xs text-teal-500 mb-5 break-all">{quienEs(jugador.email) || formatArPhone(jugador.phone)}</p>
       {aviso && <p className="text-sm text-lime-400 mb-4">{aviso}</p>}
       <div className="space-y-2">
-        {opcion("Reservar un turno", "En cualquier complejo, y ver mis reservas", onReservar, "reservar")}
+        {/* La cuenta con usuario es solo para trabajar (la crea el dueño del complejo) */}
+        {!esMailDeEmpleado(jugador.email) && opcion("Reservar un turno", "En cualquier complejo, y ver mis reservas", onReservar, "reservar")}
         {esOrganizador && (conPanelOrganizador
           ? opcion("Mi panel de organizador", null, onPanelOrganizador, "organizador")
           : opcion("Mi panel de organizador", "Ingresá de nuevo con tu contraseña para abrirlo", onIngresar, "organizador"))}
@@ -12456,7 +12588,10 @@ function CuentaHome({ jugadorApi, venues, esOrganizador, conPanelOrganizador, av
         {(complejos || []).map((c) => opcion(`Panel de ${nombre(c.complejo_id)}`, "Donde trabajás", () => onEntrarComplejo(c), c.complejo_id))}
       </div>
       {jugador.phone && <CambiarTelefono jugadorApi={jugadorApi} />}
-      {complejos?.length === 0 && !esOrganizador && (
+      {complejos?.length === 0 && !esOrganizador && esMailDeEmpleado(jugador.email) && (
+        <p className="text-xs text-teal-500 mt-5">Tu usuario ya no está habilitado en ningún complejo. Hablá con el dueño.</p>
+      )}
+      {complejos?.length === 0 && !esOrganizador && !esMailDeEmpleado(jugador.email) && (
         <p className="text-xs text-teal-500 mt-5">¿Trabajás en un complejo? Pedile al dueño que te agregue con {jugador.phone ? "este número" : "este mail"} y vas a ver acá el panel.</p>
       )}
     </div>
@@ -14378,6 +14513,20 @@ function CategoryAdminView({ category, format, tournament, onUpdateCategory, onG
   const [swapA, setSwapA] = useState("");
   const [swapB, setSwapB] = useState("");
 
+  // Grupo de 4 con "Elegir cruces" abierto (los dos primeros partidos los elige el organizador; ver src/grupos.js)
+  const [crucesDe, setCrucesDe] = useState(null);
+  const duracionPartido = tournament.matchDurationMinutes || DEFAULT_MATCH_DURATION;
+  const nombrePareja = (id) => pairsById[id]?.name || "Pareja";
+  // Dos parejas sin ningún turno en común (según la disponibilidad que eligieron al anotarse)
+  const sinHorarioComun = (x, y) => !groupCombinedAvailability(tournament, category.id, [x, y])
+    .some((v) => dayEndMin(v) - timeToMinutes(v.from) >= duracionPartido);
+  // Parejas de un partido de grupo ya programado que no pueden en ese horario (mismo aviso que la grilla)
+  const fueraDeHorario = (m) => pairsOutsideAvailability(tournament, { ...m, categoryId: category.id, location: { type: "group" } });
+  const elegirCruces = (g, opcion) => {
+    onUpdateCategory({ ...category, groups: category.groups.map((x) => (x.id === g.id ? { ...x, matches: aplicarCruces(x.matches, opcion) } : x)) });
+    setCrucesDe(null);
+  };
+
   const [editingGroups, setEditingGroups] = useState(false);
   const [moveGroupPairId, setMoveGroupPairId] = useState("");
   const [moveGroupTargetId, setMoveGroupTargetId] = useState("");
@@ -14636,6 +14785,35 @@ function CategoryAdminView({ category, format, tournament, onUpdateCategory, onG
                   </label>
                 </div>
                 <div className="mb-4"><StandingsTable group={g} pairsById={pairsById} format={format} accentColor={color} highlightCount={groupQualifiersCount(g)} /></div>
+                {puedeCambiarCruces(g, matchHasScore) && (
+                  <div className="mb-4 text-xs" style={F.body}>
+                    <button type="button" onClick={() => setCrucesDe(crucesDe === g.id ? null : g.id)} className="text-teal-300 hover:text-lime-400 underline">
+                      {crucesDe === g.id ? "Cerrar cruces" : "Elegir cruces"}
+                    </button>
+                    {crucesDe === g.id && (
+                      <div className="mt-2 space-y-2">
+                        <p className="text-teal-500">Elegí quién juega contra quién en los dos primeros partidos. Los horarios que ya tienen se mantienen.</p>
+                        {crucesGrupo4(g.pairIds).map((op, i) => {
+                          const actual = esCruceActual(g.matches, op);
+                          const sinComun = op.filter(([x, y]) => sinHorarioComun(x, y));
+                          return (
+                            <button key={i} type="button" disabled={actual} onClick={() => elegirCruces(g, op)}
+                              className="w-full text-left rounded-lg border px-3 py-2 hover:border-lime-400 disabled:hover:border-current"
+                              style={{ borderColor: actual ? BRAND.lime : "#134e4a" }}>
+                              {op.map(([x, y]) => <span key={`${x}-${y}`} className="block text-teal-100">{nombrePareja(x)} vs {nombrePareja(y)}</span>)}
+                              {actual && <span className="block text-lime-400 mt-0.5">Es el cruce actual</span>}
+                              {sinComun.length > 0 && (
+                                <span className="block font-semibold mt-0.5" style={{ color: "#fbbf24" }}>
+                                  ⚠ Sin horario en común: {sinComun.map(([x, y]) => `${nombrePareja(x)} y ${nombrePareja(y)}`).join(" · ")}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="space-y-3">
                   {g.matches.map((m) => {
                     const stageLabel = groupMatchStageLabel(g, m);
@@ -14659,6 +14837,11 @@ function CategoryAdminView({ category, format, tournament, onUpdateCategory, onG
                             {hasResult && <span className="font-mono text-xs text-teal-300"><MatchResultLabel format={format} match={m} winnerIsA={winnerIsA} /></span>}
                             {m.schedule && <ScheduleLabel schedule={m.schedule} />}
                           </div>
+                          {m.schedule && !hasResult && fueraDeHorario(m).length > 0 && (
+                            <p className="text-[10px] font-semibold mt-0.5" style={{ ...F.body, color: "#fbbf24" }} title="Este horario está fuera de la disponibilidad que eligió la pareja al inscribirse">
+                              ⚠ Fuera de la disponibilidad de {fueraDeHorario(m).map(nombrePareja).join(" y ")}
+                            </p>
+                          )}
                         </div>
                         {editable && (
                           <div className="flex flex-col items-end gap-1">
@@ -15383,7 +15566,7 @@ function CobrosPanel({ tournament, inscripciones = [], accessToken, organizerId,
                           <li key={p.id} className="flex flex-wrap gap-x-2 items-center">
                             <span className="text-teal-100">{formatoPrecio(p.monto)}</span>
                             <span>· {medioCobroLabel(p.medio)} · {cuando(p.created_at)}</span>
-                            <span className="text-teal-500 break-all">· {p.cobrado_por === organizerId ? "el organizador" : p.cobrado_por_email}</span>
+                            <span className="text-teal-500 break-all">· {p.cobrado_por === organizerId ? "el organizador" : quienEs(p.cobrado_por_email)}</span>
                             {esDueno && (anulando === p.id ? (
                               <span className="text-red-300">¿Anular? <button type="button" disabled={busy} onClick={() => anular(p)} className="font-semibold text-red-400">Sí</button> <button type="button" onClick={() => setAnulando(null)} className="text-teal-400 ml-1">No</button></span>
                             ) : (
@@ -16140,7 +16323,7 @@ function CajaPanel({ organizer, complejos = [], tournaments = [] }) {
     }))),
     ...datos.consumos.map((p) => ({ key: `c${p.id}`, fecha: fechaArgentina(p.created_at), tipo: "ingreso", origen: "consumo", concepto: `Cuenta · ${p.cuentas?.nombre || "cuenta"}`, monto: Number(p.monto), medio: p.medio })),
     ...datos.ventas.map((p) => ({ key: `v${p.id}`, fecha: fechaArgentina(p.created_at), tipo: "ingreso", origen: "mostrador", concepto: `Mostrador · venta #${p.ventas?.numero ?? ""}`, monto: Number(p.monto), medio: p.medio })),
-    ...datos.movTurnos.map((m) => ({ key: `d${m.id}`, fecha: fechaArgentina(m.created_at), tipo: m.tipo === "gasto" ? "gasto" : "ingreso", origen: "caja_dia", concepto: `${m.concepto}${m.hecho_por_email ? ` · ${m.hecho_por_email}` : ""}`, monto: Number(m.monto), medio: "efectivo" })),
+    ...datos.movTurnos.map((m) => ({ key: `d${m.id}`, fecha: fechaArgentina(m.created_at), tipo: m.tipo === "gasto" ? "gasto" : "ingreso", origen: "caja_dia", concepto: `${m.concepto}${m.hecho_por_email ? ` · ${quienEs(m.hecho_por_email)}` : ""}`, monto: Number(m.monto), medio: "efectivo" })),
     ...datos.cuotas.map((x) => ({ key: `q${x.id}`, fecha: fechaArgentina(x.created_at), tipo: "ingreso", origen: "clases", concepto: `Cuota ${etiquetaMes(x.periodo).split(" ")[0].toLowerCase()} · ${x.alumnos?.nombre || "alumno"}`, monto: Number(x.monto), medio: x.medio })),
     ...datos.pagosProfes.map((x) => ({ key: `pp${x.id}`, fecha: fechaArgentina(x.created_at), tipo: "gasto", origen: "profes", concepto: `Pago a ${x.profes_complejo?.nombre || "profe"} · ${etiquetaMes(x.periodo).split(" ")[0].toLowerCase()}`, monto: Number(x.monto), medio: x.medio })),
     ...datos.compras.map((x) => ({ key: `k${x.id}`, fecha: x.pagada_at, tipo: "gasto", origen: "compras", concepto: `Compra${x.proveedores?.nombre ? ` a ${x.proveedores.nombre}` : ""}`, monto: Number(x.total), medio: x.medio })),
@@ -18471,7 +18654,7 @@ function ExtractoProveedor({ proveedor: pv, complejoId, complejoNombre, accessTo
                           <p key={i} className="flex justify-between gap-2 text-slate-200"><span>{it.cantidad} × {it.descripcion}</span><span className="tabular-nums">{formatoPrecio(it.cantidad * it.costo_unitario)}</span></p>
                         ))}
                         <p className="flex justify-between gap-2 text-slate-100 font-semibold border-t border-teal-900 pt-1"><span>Total</span><span className="tabular-nums">{formatoPrecio(c.total)}</span></p>
-                        <p className="text-teal-500">Compra del {dia(c.fecha)}{c.pagada_at ? ` · pagada el ${dia(c.pagada_at)} con ${medioCobroLabel(c.medio)}` : " · a pagar"}{c.cargada_por_email ? ` · cargó ${c.cargada_por_email}` : ""}</p>
+                        <p className="text-teal-500">Compra del {dia(c.fecha)}{c.pagada_at ? ` · pagada el ${dia(c.pagada_at)} con ${medioCobroLabel(c.medio)}` : " · a pagar"}{c.cargada_por_email ? ` · cargó ${quienEs(c.cargada_por_email)}` : ""}</p>
                         {c.nota && <p className="text-teal-400 italic">{c.nota}</p>}
                       </div>
                       <div className="flex flex-wrap gap-3 items-center">
@@ -18842,7 +19025,7 @@ function CajaDelDia({ complejos, venues, accessToken, esDueno, conVentas = [] })
                 <CajaTurnoDetalle key={c.id} caja={c} accessToken={accessToken} esDueno={esDueno} onChanged={() => { setViendo(null); load(); }} onCerrarVista={() => setViendo(null)} />
               ) : (
                 <button key={c.id} type="button" onClick={() => setViendo(c.id)} className="w-full flex items-center justify-between gap-3 rounded-xl border border-teal-800 px-4 py-3 text-left hover:bg-white/5">
-                  <span className="min-w-0"><span className="block truncate text-slate-100">{c.usuario_email}</span><span className="block text-xs text-teal-500">Abierta desde {fechaHoraAr(c.abierta_at)} · fondo {formatoPrecio(c.fondo) || "$0"}</span></span>
+                  <span className="min-w-0"><span className="block truncate text-slate-100">{quienEs(c.usuario_email)}</span><span className="block text-xs text-teal-500">Abierta desde {fechaHoraAr(c.abierta_at)} · fondo {formatoPrecio(c.fondo) || "$0"}</span></span>
                   <span className="text-xs text-teal-300 shrink-0">Ver →</span>
                 </button>
               ))}
@@ -18856,7 +19039,7 @@ function CajaDelDia({ complejos, venues, accessToken, esDueno, conVentas = [] })
             <h2 className="text-sm uppercase tracking-wide text-teal-400">{esDueno ? "Cierres" : "Tus cierres"}</h2>
             {esDueno && (() => {
               const conDif = {};
-              for (const c of cerradas) if (Number(c.contado) !== Number(c.esperado)) conDif[c.usuario_email || "?"] = (conDif[c.usuario_email || "?"] || 0) + 1;
+              for (const c of cerradas) if (Number(c.contado) !== Number(c.esperado)) conDif[quienEs(c.usuario_email) || "?"] = (conDif[quienEs(c.usuario_email) || "?"] || 0) + 1;
               const filas = Object.entries(conDif).sort((a, b) => b[1] - a[1]);
               return filas.length > 0 && (
                 <div className="rounded-lg border p-3 space-y-1" style={{ borderColor: "#f8717188", backgroundColor: "#f8717111" }}>
@@ -18901,7 +19084,7 @@ function CajaDelDia({ complejos, venues, accessToken, esDueno, conVentas = [] })
                         return (
                           <tr key={c.id} className="border-t border-teal-900/70 align-top">
                             <td className="px-3 py-2.5 text-teal-200">{fechaHoraAr(c.cerrada_at)}<span className="block text-xs text-teal-500">desde {fechaHoraAr(c.abierta_at)}</span>{c.nota && <span className="block text-xs text-teal-400 italic">“{c.nota}”</span>}</td>
-                            {esDueno && <td className="px-3 py-2.5 text-teal-200 break-all">{c.usuario_email}</td>}
+                            {esDueno && <td className="px-3 py-2.5 text-teal-200 break-all">{quienEs(c.usuario_email)}</td>}
                             <td className="px-3 py-2.5 text-right tabular-nums">{formatoPrecio(c.esperado) || "$0"}</td>
                             <td className="px-3 py-2.5 text-right tabular-nums">{formatoPrecio(c.contado) || "$0"}</td>
                             <td className="px-3 py-2.5 text-right"><DiferenciaCaja dif={dif} />{c.sin_confirmar > 0 && <span className="block text-xs text-amber-300">{c.sin_confirmar} cobro{c.sin_confirmar === 1 ? "" : "s"} sin tildar</span>}{c.destino_cierre && <span className="block text-xs text-teal-500">Efectivo a: {c.destino_cierre}</span>}{c.reabierta_motivo && <span className="block text-xs text-teal-500">Reabierta: {c.reabierta_motivo}</span>}{esDueno && reabrible(c) && <button type="button" onClick={() => setReabriendo({ id: c.id, motivo: "" })} className="block ml-auto mt-1 text-xs text-teal-300 hover:text-amber-300">Reabrir</button>}</td>
@@ -18920,7 +19103,7 @@ function CajaDelDia({ complejos, venues, accessToken, esDueno, conVentas = [] })
                           <span className="text-teal-200">{fechaHoraAr(c.cerrada_at)}</span>
                           <DiferenciaCaja dif={dif} />
                         </div>
-                        {esDueno && <p className="text-xs text-teal-400 break-all">{c.usuario_email}</p>}
+                        {esDueno && <p className="text-xs text-teal-400 break-all">{quienEs(c.usuario_email)}</p>}
                         <p className="text-xs text-teal-500">Debía haber {formatoPrecio(c.esperado) || "$0"} · contó {formatoPrecio(c.contado) || "$0"}</p>
                         {c.nota && <p className="text-xs text-teal-400 italic">“{c.nota}”</p>}
                         {c.sin_confirmar > 0 && <span className="block text-xs text-amber-300">{c.sin_confirmar} cobro{c.sin_confirmar === 1 ? "" : "s"} sin tildar</span>}{c.destino_cierre && <span className="block text-xs text-teal-500">Efectivo a: {c.destino_cierre}</span>}{c.reabierta_motivo && <span className="block text-xs text-teal-500">Reabierta: {c.reabierta_motivo}</span>}{esDueno && reabrible(c) && <button type="button" onClick={() => setReabriendo({ id: c.id, motivo: "" })} className="mt-1 text-xs text-teal-300 hover:text-amber-300">Reabrir</button>}
@@ -19022,7 +19205,7 @@ function CajaTurnoDetalle({ caja, accessToken, propia = false, esDueno = false, 
     <section className="rounded-xl border border-teal-700 p-4 space-y-4" style={{ backgroundColor: "rgba(8,18,24,0.6)" }}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-sm uppercase tracking-wide text-teal-400">{propia ? "Tu caja" : <span className="break-all normal-case">{caja.usuario_email}</span>}</h2>
+          <h2 className="text-sm uppercase tracking-wide text-teal-400">{propia ? "Tu caja" : <span className="break-all normal-case">{quienEs(caja.usuario_email)}</span>}</h2>
           <p className="text-xs text-teal-500">Abierta desde {fechaHoraAr(caja.abierta_at)} · fondo {formatoPrecio(caja.fondo) || "$0"}</p>
         </div>
         <div className="flex gap-3">
@@ -20579,7 +20762,7 @@ function VentasDelDia({ complejoId, accessToken, esDueno, version, onChanged }) 
                       {Number(v.pendiente) > 0 && ` · ${formatoPrecio(v.pendiente)} se cobra con el turno`}
                       {Number(v.a_cuenta) > 0 && ` · ${formatoPrecio(v.a_cuenta)} a cuenta de ${v.cuentas?.nombre || "una cuenta"}`}
                       {Number(v.ajuste) !== 0 && ` · ${Number(v.ajuste) < 0 ? "descuento" : "recargo"} ${formatoPrecio(Math.abs(v.ajuste))}`}
-                      {esDueno && v.vendido_por_email && ` · ${v.vendido_por_email}`}
+                      {esDueno && v.vendido_por_email && ` · ${quienEs(v.vendido_por_email)}`}
                       {v.anulada && (v.devuelta ? ` · DEVUELTA${v.devolucion_motivo ? `: ${v.devolucion_motivo}` : ""}` : " · ANULADA")}
                     </span>
                   </span>
@@ -20933,11 +21116,11 @@ function CuentaDetalle({ cuenta, complejoId, complejoNombre, accessToken, esDuen
                             ))}
                             {Number(d.venta.ajuste) !== 0 && <p className="flex justify-between gap-2 text-teal-400"><span>{Number(d.venta.ajuste) < 0 ? "Descuento" : "Recargo"}</span><span className="tabular-nums">{formatoPrecio(Math.abs(d.venta.ajuste))}</span></p>}
                             <p className="flex justify-between gap-2 text-slate-100 font-semibold border-t border-teal-900 pt-1"><span>Total</span><span className="tabular-nums">{formatoPrecio(d.venta.total)}</span></p>
-                            <p className="text-teal-500">{cuando(d.venta.created_at)}{d.venta.vendido_por_email ? ` · cargó ${d.venta.vendido_por_email}` : ""}</p>
+                            <p className="text-teal-500">{cuando(d.venta.created_at)}{d.venta.vendido_por_email ? ` · cargó ${quienEs(d.venta.vendido_por_email)}` : ""}</p>
                           </div>
                         )
                       ) : (
-                        <p className="text-teal-400">{cuando(m.fecha)}{m.tipo === "consumo" && m.cantidad > 1 ? ` · ${m.cantidad} × ${formatoPrecio(m.debe / m.cantidad)}` : ""}{m.por_email ? ` · ${esPago(m) ? "cobró" : "cargó"} ${m.por_email}` : ""}{m.tipo === "inscripcion" ? " · se cobra con \"Cobrar todo\" o desde Cobros del torneo" : m.tipo === "pago_inscripcion" ? " · se anula desde Cobros del torneo" : ""}</p>
+                        <p className="text-teal-400">{cuando(m.fecha)}{m.tipo === "consumo" && m.cantidad > 1 ? ` · ${m.cantidad} × ${formatoPrecio(m.debe / m.cantidad)}` : ""}{m.por_email ? ` · ${esPago(m) ? "cobró" : "cargó"} ${quienEs(m.por_email)}` : ""}{m.tipo === "inscripcion" ? " · se cobra con \"Cobrar todo\" o desde Cobros del torneo" : m.tipo === "pago_inscripcion" ? " · se anula desde Cobros del torneo" : ""}</p>
                       )}
                       <div className="flex flex-wrap gap-3 items-center">
                         {d && d !== "error" && <a href={linkWa(mensajeVenta(d))} target="_blank" rel="noopener noreferrer" className="text-lime-400 underline">Compartir por WhatsApp</a>}
@@ -21588,7 +21771,7 @@ function HistorialResultados({ tournament, accessToken }) {
               <li key={f.id} className="rounded-lg border border-teal-800 px-3 py-2.5 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
                   <span className="text-teal-300 font-semibold">{nro ? `#${nro} · ` : ""}{f.categoria} · {lugar(f)}</span>
-                  <span className="text-teal-500">{fechaHoraAr(f.cambiado_at)} · {f.por_quien || "sin dato"}</span>
+                  <span className="text-teal-500">{fechaHoraAr(f.cambiado_at)} · {quienEs(f.por_quien) || "sin dato"}</span>
                 </div>
                 <p className="mt-1 text-slate-200 break-words">{f.pareja_a || "—"} <span className="text-teal-500 text-xs">vs</span> {f.pareja_b || "—"}</p>
                 <p className="mt-1">
@@ -22298,6 +22481,8 @@ function SmashPointAppInner() {
     if (perfil) { setRoute("cuenta"); return; }
     let rows = [];
     try { rows = (await supabaseRpc("mis_complejos_colaborador", {}, j.accessToken)) || []; } catch {}
+    // Empleado con usuario que trabaja en un solo complejo: directo a su panel
+    if (esMailDeEmpleado(j.email) && rows.length === 1) { entrarComoColaborador(rows[0], j); return; }
     setRoute(rows.length > 0 ? "cuenta" : "public-home");
   };
 
@@ -22305,8 +22490,8 @@ function SmashPointAppInner() {
      así ve y crea los torneos a su nombre) con su propio token y sus permisos; la base controla qué
      puede hacer (ver 20261017_colaboradores_permisos.sql). La sesión es la de su cuenta
      (useJugador): no usa la renovación de los organizadores (sin expiresAt ni refreshToken). */
-  const entrarComoColaborador = (c) => {
-    const j = jugadorApi.jugador;
+  const entrarComoColaborador = (c, recienEntro = null) => {
+    const j = recienEntro || jugadorApi.jugador;
     if (!j) return;
     const owner = organizers.find((o) => o.id === c.dueno_id);
     const venue = venues.find((v) => v.id === c.complejo_id);
@@ -22318,7 +22503,7 @@ function SmashPointAppInner() {
       coverUrl: owner?.coverUrl || "",
       role: "colaborador",
       accessToken: j.accessToken,
-      email: j.email || formatArPhone(j.phone), // con cuenta de teléfono, el teléfono (se muestra arriba del panel)
+      email: quienEs(j.email) || formatArPhone(j.phone), // con cuenta de teléfono, el teléfono; con usuario, el usuario (se muestra arriba del panel)
       complejoId: c.complejo_id,
       permisos: { agenda: c.p_agenda, resultados: c.p_resultados, torneos: c.p_torneos, canchas: c.p_canchas, consumos: !!c.p_consumos },
     });
