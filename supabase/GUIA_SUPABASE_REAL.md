@@ -251,3 +251,9 @@ Authentication → **Sign In / Providers**:
   (por ejemplo, `535` = clave SMTP mal cargada; `550 … verify a domain` = falta verificar el dominio).
 - **Un organizador no puede guardar:** revisar que su cuenta esté en la tabla `organizers` (las
   cuentas de jugadores no pueden crear torneos a propósito).
+
+## Empleados con usuario (20261062, rama empleados-usuario)
+
+1. SQL Editor: correr `supabase/migrations/20261062_empleados_usuario.sql` (antes del deploy de la app).
+2. **Edge Functions** › crear `empleados` con el código de `supabase/functions/empleados/index.ts` (Verify JWT puede quedar prendido: la app manda el token del dueño). No necesita secretos nuevos.
+3. Recién después, PR a main y deploy.
