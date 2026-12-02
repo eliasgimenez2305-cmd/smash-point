@@ -20,6 +20,7 @@ import { duplicarTorneo, nombreSiguiente } from "./duplicar.js";
 import { claveEquipo, leerFixture, revisarFixture, todosContraTodos, armarSemis, cruceFinal } from "./liga.js";
 import { armarClientes, noVienenHace, claveNombre, yaEmpezo } from "./clientes.js";
 import { canchasTransmision } from "./transmision.js";
+import { hayQueAchicar, medidaFinal, anchoMaximo, nombreConTipo, CACHE_UN_ANIO } from "./imagenes.js";
 import { usuarioEmpleado, mailDeEmpleado, esMailDeEmpleado, quienEs, problemaUsuario, claveSugerida } from "./empleados.js";
 import { crucesGrupo4, esCruceActual, puedeCambiarCruces, aplicarCruces } from "./grupos.js";
 import { armarExtracto, desdeFiltro, extractoDesde, topeDe, chequearTope, movimientosProveedor } from "./cuentas.js";
@@ -645,31 +646,42 @@ function registrationStatus(t0) {
 const IMAGES_BUCKET = "images";
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 
-/* Achica una foto antes de subirla: como mucho maxAncho de ancho, en JPEG (en PNG si puede tener transparencia). Así una portada ancha o una
-   foto de la galería se ve nítida y carga rápido en el celular. Los GIF y SVG se suben como están. */
-async function achicarImagen(file, maxAncho) {
-  if (!maxAncho || /gif|svg/.test(file.type) || typeof createImageBitmap !== "function") return file;
+/* Achica una foto antes de subirla (ver src/imagenes.js): como mucho el ancho de su carpeta y, si pesa
+   más de lo razonable, vuelta a comprimir. Se guarda en WEBP (calidad 0,8, mantiene la transparencia de
+   los logos); si el navegador no sabe generar WEBP, en JPEG (o PNG si puede tener transparencia). Los GIF
+   y SVG se suben como están. Así una portada sacada con el celular (4 o 5 MB) queda en 150-250 KB. */
+async function achicarImagen(file, carpeta, maxAncho = null) {
+  if (/gif|svg/.test(file.type) || typeof createImageBitmap !== "function") return file;
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return file;
-  if (bitmap.width <= maxAncho && file.size <= 1.5 * 1024 * 1024) { bitmap.close?.(); return file; }
-  const escala = Math.min(1, maxAncho / bitmap.width);
+  const anchoOriginal = bitmap.width;
+  if (!hayQueAchicar({ ancho: anchoOriginal, bytes: file.size }, carpeta, maxAncho)) { bitmap.close?.(); return file; }
+  const { ancho, alto } = medidaFinal({ ancho: anchoOriginal, alto: bitmap.height }, carpeta, maxAncho);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * escala);
-  canvas.height = Math.round(bitmap.height * escala);
-  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  canvas.width = ancho;
+  canvas.height = alto;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, 0, 0, ancho, alto);
   bitmap.close?.();
-  // Los PNG y WEBP pueden tener fondo transparente (logos): se guardan en PNG para no quedar con fondo negro
-  const conAlfa = /png|webp/.test(file.type);
-  const tipo = conAlfa ? "image/png" : "image/jpeg";
-  const blob = await new Promise((res) => canvas.toBlob(res, tipo, 0.85));
-  return blob ? new File([blob], (file.name || "foto").replace(/\.[^.]+$/, "") + (conAlfa ? ".png" : ".jpg"), { type: tipo }) : file;
+  const aBlob = (tipo, calidad) => new Promise((res) => canvas.toBlob(res, tipo, calidad));
+  let blob = await aBlob("image/webp", 0.8);
+  if (!blob || blob.type !== "image/webp") {
+    // Sin WEBP: los PNG y WEBP pueden tener fondo transparente (logos), así no quedan con fondo negro
+    const conAlfa = /png|webp/.test(file.type);
+    blob = await aBlob(conAlfa ? "image/png" : "image/jpeg", 0.82);
+  }
+  if (!blob) return file;
+  // Si ya tenía el ancho justo y comprimida no gana nada, queda la original
+  if (blob.size >= file.size && anchoOriginal <= anchoMaximo(carpeta, maxAncho)) return file;
+  return new File([blob], nombreConTipo(file.name, blob.type), { type: blob.type });
 }
 
 async function uploadImageToSupabase(original, accessToken, folder = "misc", { maxAncho = null } = {}) {
   if (!accessToken) throw new Error("Tenés que iniciar sesión de nuevo para subir imágenes.");
   if (!original.type || !original.type.startsWith("image/")) throw new Error("El archivo tiene que ser una imagen.");
-  if (original.size > (maxAncho ? 20 : 5) * 1024 * 1024) throw new Error(`La imagen pesa demasiado (máximo ${maxAncho ? 20 : 5} MB).`);
-  const file = await achicarImagen(original, maxAncho);
+  if (original.size > 20 * 1024 * 1024) throw new Error("La imagen pesa demasiado (máximo 20 MB).");
+  const file = await achicarImagen(original, folder, maxAncho);
   if (file.size > MAX_IMAGE_BYTES) throw new Error("La imagen pesa demasiado (máximo 5 MB).");
   const extMatch = /\.([a-zA-Z0-9]+)$/.exec(file.name || "");
   const ext = (extMatch ? extMatch[1] : "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
@@ -681,6 +693,7 @@ async function uploadImageToSupabase(original, accessToken, folder = "misc", { m
       Authorization: `Bearer ${accessToken}`,
       "Content-Type": file.type,
       "x-upsert": "false",
+      "cache-control": CACHE_UN_ANIO,
     },
     body: file,
   });
@@ -2642,7 +2655,7 @@ function Marca({ className = "" }) {
 /* Logo: la "K" con la raqueta (imagen con fondo transparente), del alto indicado. Con withWordmark
    suma el nombre abajo. */
 function Logo({ size = 40, withWordmark = false }) {
-  const mark = <img src={logoMarkUrl} alt={NOMBRE_APP} style={{ height: size, width: "auto" }} className="shrink-0" />;
+  const mark = <img loading="lazy" decoding="async" src={logoMarkUrl} alt={NOMBRE_APP} style={{ height: size, width: "auto" }} className="shrink-0" />;
   if (!withWordmark) return mark;
   return (
     <div className="flex flex-col items-center">
@@ -2688,7 +2701,7 @@ function AdBanner({ ads, className = "" }) {
               className="block relative rounded-2xl overflow-hidden"
               style={neonStyle(color)}
             >
-              <img src={ad.imageUrl} alt={ad.name || "Publicidad"} className="w-full aspect-[4/3] object-cover" />
+              <img loading="lazy" decoding="async" src={ad.imageUrl} alt={ad.name || "Publicidad"} className="w-full aspect-[4/3] object-cover" />
               <span className="absolute top-2 right-2 text-[10px] px-2 py-0.5 rounded-full" style={{ backgroundColor: "rgba(8,18,24,0.8)", color: "#cbd5e1", ...F.body }}>Publicidad</span>
             </a>
           );
@@ -2715,7 +2728,7 @@ function AdBanner({ ads, className = "" }) {
 /* Logo del organizador en un círculo (o su inicial si no subió logo) */
 function OrganizerAvatar({ organizer, size = 48, color = BRAND.cyan }) {
   const style = { width: size, height: size, ...neonStyle(color), backgroundColor: "#081218" };
-  if (organizer?.logoUrl) return <img src={organizer.logoUrl} alt={organizer.name} className="rounded-full object-cover shrink-0" style={style} />;
+  if (organizer?.logoUrl) return <img loading="lazy" decoding="async" src={organizer.logoUrl} alt={organizer.name} className="rounded-full object-cover shrink-0" style={style} />;
   return (
     <span className="rounded-full flex items-center justify-center shrink-0" style={{ ...style, ...F.display, color, fontSize: size * 0.4 }}>
       {(organizer?.name || "?").trim().charAt(0).toUpperCase()}
@@ -5209,7 +5222,7 @@ function FixtureImagesModal({ tournament, matches, pairsById, onClose }) {
         <div className="grid grid-cols-2 gap-4">
           {images.map((o) => (
             <div key={o.url} className="min-w-0">
-              <img src={o.url} alt={`Fixture ${o.page.venueName} ${fixtureDateLabel(o.page.date)}`} className="w-full rounded-lg border border-teal-800" />
+              <img loading="lazy" decoding="async" src={o.url} alt={`Fixture ${o.page.venueName} ${fixtureDateLabel(o.page.date)}`} className="w-full rounded-lg border border-teal-800" />
               <p className="text-[11px] text-teal-300 mt-1 truncate" style={F.body}>
                 {o.page.venueName || tournament.name} · {fixtureDateLabel(o.page.date)}{o.page.pages > 1 ? ` (${o.page.page}/${o.page.pages})` : ""}
               </p>
@@ -6096,7 +6109,7 @@ function InstalarAppAvisos() {
       <div role="dialog" aria-label="Instalá KlubikApp en tu iPhone" className="fixed inset-0 z-[70] flex items-end sm:items-center px-4 pt-4" style={{ ...abajo, backgroundColor: "rgba(0,0,0,0.55)" }} onClick={() => setPasos(false)}>
         <div className={`${caja} w-full`} style={{ ...F.body, ...estiloCaja }} onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center gap-3">
-            <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+            <img loading="lazy" decoding="async" src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
             <p className="font-semibold text-slate-100 flex-1">Instalá KlubikApp en tu iPhone</p>
           </div>
           <PasosIphone />
@@ -6113,7 +6126,7 @@ function InstalarAppAvisos() {
     <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4" style={abajo}>
       <div className={caja} style={{ ...F.body, ...estiloCaja }}>
         <div className="flex items-center gap-3">
-          <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+          <img loading="lazy" decoding="async" src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="font-semibold text-slate-100">Tené KlubikApp a mano</p>
             <p className="text-xs text-slate-400">Instalala en tu celular: abre como una app.</p>
@@ -6194,12 +6207,12 @@ function OrganizerCard({ organizer, count, color, onSelect }) {
       style={neonStyle(color)}
     >
       {organizer.coverUrl
-        ? <img src={organizer.coverUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
+        ? <img loading="lazy" decoding="async" src={organizer.coverUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
         : <div className="absolute inset-0" style={{ background: COURT_FALLBACK_BACKGROUND }} />}
       <div className="absolute inset-0" style={{ background: "linear-gradient(0deg, rgba(8,18,24,0.95) 0%, rgba(8,18,24,0.55) 45%, rgba(8,18,24,0.2) 100%)" }} />
       <div className="relative flex justify-center pt-3 sm:pt-4 shrink-0">
         {organizer.logoUrl ? (
-          <img src={organizer.logoUrl} alt="" className="w-14 h-14 sm:w-20 sm:h-20 rounded-full object-cover" style={{ ...neonStyle(color, true), backgroundColor: "#081218" }} />
+          <img loading="lazy" decoding="async" src={organizer.logoUrl} alt="" className="w-14 h-14 sm:w-20 sm:h-20 rounded-full object-cover" style={{ ...neonStyle(color, true), backgroundColor: "#081218" }} />
         ) : (
           <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center text-2xl sm:text-3xl" style={{ ...neonStyle(color, true), ...F.display, backgroundColor: "#081218", color }}>
             {organizer.name.trim().charAt(0).toUpperCase()}
@@ -6274,8 +6287,8 @@ function CompactTournamentCard({ t, organizerLabel, onOpen, onRegister, classNam
     >
       <div className="relative w-full aspect-square" style={{ background: COURT_FALLBACK_BACKGROUND }}>
         {t.coverImageUrl
-          ? <img src={t.coverImageUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
-          : info && t.venueLogoUrl && <img src={t.venueLogoUrl} alt="" className="absolute inset-0 m-auto w-16 h-16 rounded-full object-cover" />}
+          ? <img loading="lazy" decoding="async" src={t.coverImageUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
+          : info && t.venueLogoUrl && <img loading="lazy" decoding="async" src={t.venueLogoUrl} alt="" className="absolute inset-0 m-auto w-16 h-16 rounded-full object-cover" />}
         {status === STATUS.EN_CURSO && (
           <span className="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full" style={{ backgroundColor: accent, color: "#14181f", ...F.body }}>● EN CURSO</span>
         )}
@@ -6300,7 +6313,7 @@ function PublicTournamentCard({ t, big, organizerLabel, onOpen, onRegister, clas
   const longDate = new Date(t.date + "T00:00:00").toLocaleDateString("es-AR", { day: "2-digit", month: "long", year: "numeric" });
   const open = () => onOpen(t.id);
   const venueLogo = info && t.venueLogoUrl && (
-    <img src={t.venueLogoUrl} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" style={{ ...neonStyle(accent), backgroundColor: "#081218" }} />
+    <img loading="lazy" decoding="async" src={t.venueLogoUrl} alt="" className="w-10 h-10 rounded-full object-cover shrink-0" style={{ ...neonStyle(accent), backgroundColor: "#081218" }} />
   );
 
   return (
@@ -6319,8 +6332,8 @@ function PublicTournamentCard({ t, big, organizerLabel, onOpen, onRegister, clas
             {t.name}
           </h2>
           {t.coverImageUrl
-            ? <img src={t.coverImageUrl} alt="" className="w-full object-cover aspect-[3/4]" />
-            : info && t.venueLogoUrl && <div className="w-full aspect-[3/4] flex items-center justify-center" style={{ background: COURT_FALLBACK_BACKGROUND }}><img src={t.venueLogoUrl} alt="" className="w-24 h-24 rounded-full object-cover" /></div>}
+            ? <img loading="lazy" decoding="async" src={t.coverImageUrl} alt="" className="w-full object-cover aspect-[3/4]" />
+            : info && t.venueLogoUrl && <div className="w-full aspect-[3/4] flex items-center justify-center" style={{ background: COURT_FALLBACK_BACKGROUND }}><img loading="lazy" decoding="async" src={t.venueLogoUrl} alt="" className="w-24 h-24 rounded-full object-cover" /></div>}
           <div className="p-3 sm:p-4 text-center">
             <div className="mb-2"><TournamentTypeTag tournament={t} /></div>
             {organizerLabel && <p className="text-[11px] sm:text-sm text-teal-200 mb-0.5 truncate" style={F.body}><span className="text-teal-500">Organiza: </span>{organizerLabel}</p>}
@@ -6350,7 +6363,7 @@ function PublicTournamentCard({ t, big, organizerLabel, onOpen, onRegister, clas
         </>
       ) : (
         <>
-          {t.coverImageUrl && <img src={t.coverImageUrl} alt="" className="w-full h-32 object-cover" />}
+          {t.coverImageUrl && <img loading="lazy" decoding="async" src={t.coverImageUrl} alt="" className="w-full h-32 object-cover" />}
           <div className="p-5">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -6432,7 +6445,7 @@ function EventCard({ event, tournaments, compact, organizerLabel, onOpenEvent, c
       style={{ ...neonStyle(accent), backgroundColor: accent + "0d" }}
     >
       <div className={`relative w-full ${compact ? "aspect-square" : "aspect-[4/3]"}`} style={{ background: COURT_FALLBACK_BACKGROUND }}>
-        {cover && <img src={cover} alt="" className="absolute inset-0 w-full h-full object-cover" />}
+        {cover && <img loading="lazy" decoding="async" src={cover} alt="" className="absolute inset-0 w-full h-full object-cover" />}
         <span className="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full" style={{ backgroundColor: BRAND.cyan, color: "#0b1c24", ...F.body }}>EVENTO · {sorted.length} TORNEOS</span>
         {status === STATUS.EN_CURSO && (
           <span className="absolute bottom-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full" style={{ backgroundColor: accent, color: "#14181f", ...F.body }}>● EN CURSO</span>
@@ -6525,7 +6538,7 @@ function SocialButtons({ instagram, whatsapp, color }) {
 /* Foto o logo redondo de una ficha, con su inicial si no hay imagen */
 function DirectoryAvatar({ url, name, color, size = 64 }) {
   const style = { width: size, height: size, ...neonStyle(color), backgroundColor: "#081218" };
-  if (url) return <img src={url} alt="" className="rounded-full object-cover shrink-0" style={style} />;
+  if (url) return <img loading="lazy" decoding="async" src={url} alt="" className="rounded-full object-cover shrink-0" style={style} />;
   return <span className="rounded-full flex items-center justify-center shrink-0" style={{ ...style, ...F.display, color, fontSize: size * 0.4 }}>{(name || "?").trim().charAt(0).toUpperCase()}</span>;
 }
 
@@ -6782,7 +6795,7 @@ function GaleriaModal({ fotos, nombre, onClose }) {
       <div className="flex-1 min-h-0 relative flex items-center justify-center px-2"
         onTouchStart={(e) => { toque.current = e.touches[0].clientX; }}
         onTouchEnd={(e) => { const dx = e.changedTouches[0].clientX - (toque.current ?? 0); if (Math.abs(dx) > 40) mover(dx < 0 ? 1 : -1); toque.current = null; }}>
-        <img src={fotos[i]} alt={`Foto ${i + 1} de ${nombre}`} className="max-w-full max-h-full object-contain rounded-lg" />
+        <img loading="lazy" decoding="async" src={fotos[i]} alt={`Foto ${i + 1} de ${nombre}`} className="max-w-full max-h-full object-contain rounded-lg" />
         {fotos.length > 1 && (
           <>
             <button type="button" onClick={() => mover(-1)} className="hidden sm:flex absolute left-4 w-11 h-11 rounded-full items-center justify-center text-2xl text-slate-100" style={{ backgroundColor: "rgba(15,30,38,0.8)" }} aria-label="Foto anterior">‹</button>
@@ -6794,7 +6807,7 @@ function GaleriaModal({ fotos, nombre, onClose }) {
         <div className="flex justify-center gap-2 px-4 py-3 overflow-x-auto sp-sin-barra">
           {fotos.map((f, j) => (
             <button key={f + j} type="button" onClick={() => setI(j)} className="shrink-0 rounded-md overflow-hidden border-2" style={{ borderColor: j === i ? BRAND.lime : "transparent" }} aria-label={`Ver la foto ${j + 1}`}>
-              <img src={f} alt="" className="w-16 h-12 object-cover" />
+              <img loading="lazy" decoding="async" src={f} alt="" className="w-16 h-12 object-cover" />
             </button>
           ))}
         </div>
@@ -6859,7 +6872,7 @@ function FichaComplejoForm({ complejoId, nombre, accessToken }) {
         <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
           {ficha.fotos.map((f, i) => (
             <div key={f + i} className="relative">
-              <img src={f} alt={`Foto ${i + 1}`} className="w-full aspect-[4/3] object-cover rounded-lg border border-teal-800" />
+              <img loading="lazy" decoding="async" src={f} alt={`Foto ${i + 1}`} className="w-full aspect-[4/3] object-cover rounded-lg border border-teal-800" />
               <button type="button" onClick={() => set({ fotos: ficha.fotos.filter((_, j) => j !== i) })} className="absolute top-1 right-1 w-6 h-6 rounded-full text-xs text-white" style={{ backgroundColor: "rgba(0,0,0,0.65)" }} aria-label={`Quitar la foto ${i + 1}`}>✕</button>
             </div>
           ))}
@@ -6947,7 +6960,7 @@ function TarjetaComplejo({ venue, complejo = null, horarios, canchasSuyas = [], 
     <article className="rounded-2xl overflow-hidden border min-w-0" style={{ borderColor: `${BRAND.lime}40`, backgroundColor: "rgba(10,24,30,0.85)" }}>
       <div className="relative h-36 sm:h-44">
         {portada
-          ? <img src={portada} alt="" className="absolute inset-0 w-full h-full object-cover" />
+          ? <img loading="lazy" decoding="async" src={portada} alt="" className="absolute inset-0 w-full h-full object-cover" />
           : <CanchaDibujo className="absolute inset-0 w-full h-full" />}
         <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold" style={{ backgroundColor: BRAND.lime, color: "#14181f" }}>
           <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z" /></svg>
@@ -7890,7 +7903,7 @@ const FUNDIDO_FOTO = "linear-gradient(0deg, transparent 0%, #000 38%, #000 88%, 
 function FondoFoto({ children }) {
   return (
     <div className="relative overflow-hidden">
-      <img src={portadaUrl} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover -scale-x-100 object-[40%_20%] opacity-50 lg:opacity-60 pointer-events-none select-none"
+      <img loading="lazy" decoding="async" src={portadaUrl} alt="" aria-hidden="true" className="absolute inset-0 w-full h-full object-cover -scale-x-100 object-[40%_20%] opacity-50 lg:opacity-60 pointer-events-none select-none"
         style={{ WebkitMaskImage: FUNDIDO_FOTO, maskImage: FUNDIDO_FOTO }} />
       <div className="absolute inset-0 pointer-events-none" style={{ background: "linear-gradient(90deg, rgba(8,18,24,0.9) 0%, rgba(8,18,24,0.7) 38%, rgba(8,18,24,0.15) 70%, rgba(8,18,24,0.35) 100%)" }} />
       {children}
@@ -8040,10 +8053,10 @@ function HeroDispositivos({ compu, tablet, tarjetas = [] }) {
   return (
     <div className="relative w-full max-w-xl mx-auto lg:mx-0 pt-9 pb-10" aria-hidden="true">
       <div className="w-[84%] rounded-xl overflow-hidden" style={marco}>
-        <img src={compu} alt="" className="block w-full aspect-[16/10] object-cover object-top" />
+        <img loading="lazy" decoding="async" src={compu} alt="" className="block w-full aspect-[16/10] object-cover object-top" />
       </div>
       <div className="absolute right-0 top-[30%] w-[33%] rounded-2xl overflow-hidden" style={marco}>
-        <img src={tablet} alt="" className="block w-full aspect-[3/4] object-cover object-top" />
+        <img loading="lazy" decoding="async" src={tablet} alt="" className="block w-full aspect-[3/4] object-cover object-top" />
       </div>
       {tarjetas.slice(0, 3).map(([icono, titulo, valor], i) => (
         <div key={titulo} className={`absolute ${lugares[i]} ${i > 0 ? "hidden sm:flex" : "flex"} items-center gap-2.5 rounded-xl px-3 py-2`}
@@ -8551,7 +8564,7 @@ function PublicHome({ tournaments, ads, circuits, organizers, venues, coaches, e
       <>
         <header className="px-4 sm:px-6 pt-2 pb-6 border-b border-teal-900 max-w-5xl mx-auto">
           <button type="button" onClick={() => setSelectedEventId(null)} className="text-sm text-teal-400 hover:text-lime-400" style={F.body}>← Volver</button>
-          {cover && <img src={cover} alt="" className="w-full max-h-64 object-cover rounded-xl border border-teal-800 mt-4" />}
+          {cover && <img loading="lazy" decoding="async" src={cover} alt="" className="w-full max-h-64 object-cover rounded-xl border border-teal-800 mt-4" />}
           <p className="text-[10px] font-bold mt-4" style={{ ...F.body, color: BRAND.cyan }}>EVENTO · {eventTournaments.length} TORNEOS</p>
           <h1 className="text-xl mt-1" style={F.display}>{selectedEvent.name.toUpperCase()}</h1>
           {organizer && <p className="text-sm text-teal-300 mt-1" style={F.body}>Organiza: {organizer.name}</p>}
@@ -9120,10 +9133,10 @@ function InfoTournamentDetail({ tournament, onBack }) {
     <div className="px-4 sm:px-6 py-8 max-w-3xl mx-auto" style={F.body}>
       <button onClick={onBack} className="text-sm text-teal-300 hover:text-lime-400 mb-4">← Todos los torneos</button>
       {tournament.coverImageUrl && (
-        <img src={tournament.coverImageUrl} alt="" className="w-full max-h-[70vh] object-contain rounded-xl border border-teal-800 mb-5" style={{ backgroundColor: "#081218" }} />
+        <img loading="lazy" decoding="async" src={tournament.coverImageUrl} alt="" className="w-full max-h-[70vh] object-contain rounded-xl border border-teal-800 mb-5" style={{ backgroundColor: "#081218" }} />
       )}
       <div className="flex items-center gap-3 mb-2">
-        {tournament.venueLogoUrl && <img src={tournament.venueLogoUrl} alt="" className="w-14 h-14 rounded-full object-cover shrink-0" style={{ ...neonStyle(accent), backgroundColor: "#081218" }} />}
+        {tournament.venueLogoUrl && <img loading="lazy" decoding="async" src={tournament.venueLogoUrl} alt="" className="w-14 h-14 rounded-full object-cover shrink-0" style={{ ...neonStyle(accent), backgroundColor: "#081218" }} />}
         <h1 className="text-2xl" style={F.display}>{tournament.name.toUpperCase()}</h1>
       </div>
       <div className="flex items-center gap-2 flex-wrap mb-5">
@@ -9233,7 +9246,7 @@ function TorneoEncabezado({ t, organizer, circuito, sede, onRanking }) {
   return (
     <div className="rounded-2xl overflow-hidden" style={{ ...F.body, ...tarjetaPortada }}>
       {t.coverImageUrl
-        ? <img src={t.coverImageUrl} alt="" className="w-full h-32 sm:h-48 object-cover" />
+        ? <img loading="lazy" decoding="async" src={t.coverImageUrl} alt="" className="w-full h-32 sm:h-48 object-cover" />
         : <div className="h-10" style={{ backgroundColor: "#12303a" }} />}
       <div className="px-4 pb-4 flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="-mt-7 shrink-0 rounded-2xl p-1" style={{ backgroundColor: "#071319", border: `2px solid ${BRAND.lime}` }}>
@@ -9465,7 +9478,7 @@ function ImageUploadField({ label, value, onChange, accessToken, folder, maxAnch
       </div>
       {error && <p className="text-xs text-red-400 mt-1" style={F.body}>{error}</p>}
       {value && (
-        <img src={value} alt="" className={`mt-2 rounded object-cover border border-teal-700 ${ancha ? "w-full max-w-sm aspect-[21/9]" : "w-16 h-16"}`} />
+        <img loading="lazy" decoding="async" src={value} alt="" className={`mt-2 rounded object-cover border border-teal-700 ${ancha ? "w-full max-w-sm aspect-[21/9]" : "w-16 h-16"}`} />
       )}
       <input
         value={value}
@@ -9578,7 +9591,7 @@ function OrganizerRow({ o, count, onUpdateOrganizer, onDeleteOrganizer, accessTo
       <div className="flex justify-between items-center flex-wrap gap-2">
         <div className="flex items-center gap-3">
           {o.logoUrl ? (
-            <img src={o.logoUrl} alt="" className="w-9 h-9 rounded-full object-cover border border-teal-700" />
+            <img loading="lazy" decoding="async" src={o.logoUrl} alt="" className="w-9 h-9 rounded-full object-cover border border-teal-700" />
           ) : (
             <div className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-semibold shrink-0" style={{ backgroundColor: "#115e59", color: "#9fe022" }}>
               {o.name.trim().charAt(0).toUpperCase()}
@@ -9743,7 +9756,7 @@ function AdRow({ ad, onUpdate, onDelete, accessToken, cliente, clics, oculta }) 
     <div className="border border-teal-800 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center gap-3" style={F.body}>
       <div className="flex gap-3 flex-1 min-w-0">
         {ad.imageUrl ? (
-          <img src={ad.imageUrl} alt={ad.name} className="w-24 h-14 shrink-0 object-cover rounded border border-teal-800" />
+          <img loading="lazy" decoding="async" src={ad.imageUrl} alt={ad.name} className="w-24 h-14 shrink-0 object-cover rounded border border-teal-800" />
         ) : (
           <div className="w-24 h-14 shrink-0 rounded border border-teal-800 flex items-center justify-center text-[10px] text-teal-500">Sin imagen</div>
         )}
@@ -10642,7 +10655,7 @@ function TournamentRow({ t, circuits, onOpen, onUpdate, onDelete, onDuplicate, a
       <div className="flex justify-between items-start flex-wrap gap-3 mb-3">
         <div className="flex gap-3">
           {t.coverImageUrl && (
-            <img src={t.coverImageUrl} alt="" className="w-16 h-16 object-cover rounded border border-teal-800 flex-shrink-0" />
+            <img loading="lazy" decoding="async" src={t.coverImageUrl} alt="" className="w-16 h-16 object-cover rounded border border-teal-800 flex-shrink-0" />
           )}
           <div>
             <span style={F.body} className="block font-medium">{t.name}</span>
@@ -11187,8 +11200,8 @@ function PanelLayout({ nombre, logoUrl, subtitulo, grupos, activa, onElegir, onL
     <div className="flex flex-col h-full" style={F.body}>
       <div className="flex items-center gap-3 pl-4 pr-10 py-5 border-b border-teal-900">
         {logoUrl
-          ? <img src={logoUrl} alt="" className="w-10 h-10 rounded-full object-cover border border-teal-700 shrink-0" />
-          : <img src={logoMarkUrl} alt="" className="w-10 h-10 rounded-full object-contain shrink-0" />}
+          ? <img loading="lazy" decoding="async" src={logoUrl} alt="" className="w-10 h-10 rounded-full object-cover border border-teal-700 shrink-0" />
+          : <img loading="lazy" decoding="async" src={logoMarkUrl} alt="" className="w-10 h-10 rounded-full object-contain shrink-0" />}
         <div className="min-w-0">
           <p className="text-sm font-semibold text-slate-100 truncate">{nombre}</p>
           <p className="text-xs text-teal-500 truncate">{subtitulo}</p>
@@ -11569,7 +11582,7 @@ function InstalarEnIphone() {
     <div role="dialog" aria-label="Instalá KlubikApp" className="fixed inset-x-0 bottom-0 z-[60] px-4 pb-4" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
       <div className="max-w-md mx-auto rounded-xl p-3 text-sm" style={{ ...neonStyle(BRAND.lime), backgroundColor: "#1b2027", color: "#ecfccb" }}>
         <div className="flex items-start gap-3">
-          <img src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
+          <img loading="lazy" decoding="async" src="/klubik-192.png" alt="" className="w-10 h-10 rounded-lg shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="font-semibold">Instalá KlubikApp</p>
             <p className="text-xs text-teal-300 mt-0.5">Para recibir los avisos en el iPhone, agregala al inicio y entrá desde ese ícono:</p>
