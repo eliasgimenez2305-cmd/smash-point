@@ -6545,7 +6545,8 @@ function DirectoryAvatar({ url, name, color, size = 64 }) {
 /* Pestaña pública "Complejos": el buscador de turnos (filtros arriba y una tarjeta por complejo con
    reserva online) y, abajo, el resto de los complejos de la ciudad */
 function VenuesPublicView({ venues, complejos = [], organizers = [], jugador, onReservar, onMisReservas }) {
-  const { reservas: conReservaOnline } = React.useContext(FuncionesContext);
+  const { reservas, cuentas } = React.useContext(FuncionesContext);
+  const conReservaOnline = reservas && cuentas; // reservar online pide cuenta de jugador
   const sorted = [...venues].sort((a, b) => a.name.localeCompare(b.name, "es"));
   const conReservas = (id) => complejos.some((c) => c.id === id && c.reservas_habilitadas && c.modulo_reservas !== false);
   return (
@@ -22849,7 +22850,11 @@ function SmashPointAppInner() {
   // Con Reservas o Cantina apagadas (funciones en prueba), los complejos quedan como sin esos módulos.
   // El creador ve los valores reales (los edita en la ficha del complejo).
   const complejosApp = complejos.map((c) => ({ ...c, modulo_reservas: c.modulo_reservas !== false && funciones.reservas, modulo_cantina: c.modulo_cantina !== false && funciones.cantina }));
-  const publicComplejos = complejosApp.filter((c) => !suspendido("complejo", c.id) && !suspendido("organizador", c.dueno_id));
+  // En la página pública, la reserva online pide cuenta de jugador: sin "Cuentas" no se ofrece
+  // (los complejos igual usan su agenda en el panel, con "Reservas" prendida).
+  const publicComplejos = complejosApp
+    .filter((c) => !suspendido("complejo", c.id) && !suspendido("organizador", c.dueno_id))
+    .map((c) => (funciones.cuentas ? c : { ...c, modulo_reservas: false }));
   const myCircuits = session ? circuits.filter((c) => c.organizerId === session.id) : [];
 
   let content;

@@ -6,3 +6,14 @@
   from = "/*"
   to = "/index.html"
   status = 200
+
+# Encabezados de seguridad (auditoría del 02/12/2026): no se puede meter el sitio dentro de otra
+# página (clickjacking), el navegador no adivina tipos de archivo y no se pasa la dirección completa
+# a otros sitios.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
